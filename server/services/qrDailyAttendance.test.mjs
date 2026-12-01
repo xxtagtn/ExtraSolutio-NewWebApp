@@ -12,6 +12,7 @@ import { publicDailyPunchPayload, readDailyQr, registerDailyQr } from './qrDaily
 import { ensureAssignmentQr } from './qrCodeGeneration.js';
 import { readPublicQr, registerPublicQr } from './qrAttendance.js';
 import { createDailyQrToken } from '../utils/qrDailyToken.js';
+import { eventStartInstant } from '../utils/eventTime.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'es-daily-qr-test-'));
 const database = join(directory, 'test.db');
@@ -371,6 +372,124 @@ test('expired daily links reject history consultation without writes or cross-da
   assert.equal(await db.qrCheckCode.count({ where: { collaboratorId: f.collaborator.id } }), 0);
 });
 
+test('daily November link closes its open service at December 00:10 without an overnight planned schedule', async () => {
+  const f = await fixture({ date: '2026-11-30', times: [['18:00', '23:59']] });
+  const start = eventStartInstant('2026-11-30', '18:00', 'Europe/Lisbon');
+  const initial = await readDailyQr(db, f.token, { now: start });
+  const entered = await registerDailyQr(db, f.token, 'check_in', {
+    assignmentId: f.rows[0].id, revision: initial.revision,
+  }, { now: start });
+  const now = eventStartInstant('2026-12-01', '00:10', 'Europe/Lisbon');
+  const before = await saved(f.rows[0]);
+  const state = await readDailyQr(db, f.token, { now });
+  assert.equal(state.activeAssignmentId, f.rows[0].id);
+  assert.equal(state.services[0].expired, false);
+  assert.equal(state.services[0].state.nextAction, 'check_out');
+  assert.deepEqual(await saved(f.rows[0]), before);
+  const exited = await registerDailyQr(db, f.token, 'check_out', {
+    assignmentId: f.rows[0].id, revision: entered.revision,
+  }, { now });
+  assert.equal(exited.checkoutReceipt.assignmentDate, '2026-11-30');
+  assert.equal(exited.checkoutReceipt.checkOut, '00:10');
+  assert.deepEqual(publicDailyPunchPayload(exited).services, []);
+  assert.equal((await saved(f.rows[0])).checkOut, '00:10');
+  assert.equal((await logs(f)).length, 2);
+  await assert.rejects(readDailyQr(db, f.token, { now }), { code: 'QR_EXPIRED' });
+});
+
+test('daily late checkout handles missing end times, year rollover, leap February and Lisbon civil midnight', async () => {
+  for (const [date, nextDay] of [
+    ['2026-11-30', '2026-12-01'], ['2026-12-31', '2027-01-01'],
+    ['2028-02-29', '2028-03-01'], ['2026-03-31', '2026-04-01'],
+  ]) {
+    const f = await fixture({ date, times: [['18:00', null]] });
+    const start = eventStartInstant(date, '18:00', 'Europe/Lisbon');
+    const initial = await readDailyQr(db, f.token, { now: start });
+    const entered = await registerDailyQr(db, f.token, 'check_in', {
+      assignmentId: f.rows[0].id, revision: initial.revision,
+    }, { now: start });
+    const now = eventStartInstant(nextDay, '00:10', 'Europe/Lisbon');
+    const exited = await registerDailyQr(db, f.token, 'check_out', {
+      assignmentId: f.rows[0].id, revision: entered.revision,
+    }, { now });
+    assert.equal(exited.checkoutReceipt.assignmentDate, date);
+    assert.equal(exited.checkoutReceipt.checkIn, '18:00');
+    assert.equal(exited.checkoutReceipt.checkOut, '00:10');
+    assert.deepEqual((await logs(f))[1].recordedAt, now);
+  }
+});
+
+test('daily next-day exception is checkout-only, preserves cooldown and never adds another service day', async () => {
+  const date = '2026-11-30', f = await fixture({ date, times: [['23:00', '23:59'], ['22:00', '23:59']] });
+  const start = eventStartInstant(date, '23:50', 'Europe/Lisbon');
+  const initial = await readDailyQr(db, f.token, { now: start });
+  const entered = await registerDailyQr(db, f.token, 'check_in', {
+    assignmentId: f.rows[0].id, revision: initial.revision,
+  }, { now: start });
+  const next = await db.eventAssignment.create({ data: { eventId: f.event.id, collaboratorId: f.collaborator.id,
+    assignmentDate: new Date('2026-12-01'), status: 'confirmed' } });
+  const now = eventStartInstant('2026-12-01', '00:10', 'Europe/Lisbon');
+  const state = await readDailyQr(db, f.token, { now });
+  assert.deepEqual(publicDailyPunchPayload(state).candidateIds, [f.rows[0].id]);
+  assert.equal(state.services.find((row) => row.assignmentId === f.rows[0].id).checkOutRetryAfterMs, 600000);
+  await assert.rejects(registerDailyQr(db, f.token, 'check_out', {
+    assignmentId: f.rows[0].id, revision: entered.revision,
+  }, { now }), { code: 'QR_CHECKOUT_TOO_EARLY' });
+  for (const row of [f.rows[0], f.rows[1], next]) {
+    await assert.rejects(registerDailyQr(db, f.token, 'check_in', {
+      assignmentId: row.id, revision: state.revision,
+    }, { now }));
+  }
+  const afterNextDay = eventStartInstant('2026-12-02', '00:00', 'Europe/Lisbon');
+  await assert.rejects(readDailyQr(db, f.token, { now: afterNextDay }), { code: 'QR_EXPIRED' });
+  await assert.rejects(registerDailyQr(db, f.token, 'check_out', {
+    assignmentId: f.rows[0].id, revision: state.revision,
+  }, { now: afterNextDay }), { code: 'QR_EXPIRED' });
+  assert.equal((await logs(f)).length, 1);
+  const exited = await registerDailyQr(db, f.token, 'check_out', {
+    assignmentId: f.rows[0].id, revision: state.revision,
+  }, { now: eventStartInstant('2026-12-01', '00:20', 'Europe/Lisbon') });
+  assert.deepEqual(publicDailyPunchPayload(exited).candidateIds, []);
+  assert.equal((await saved(next)).checkIn, null);
+  assert.equal((await saved(f.rows[1])).checkIn, null);
+});
+
+test('late daily checkout rechecks cancellations, absences, revocation and active collaborator access', async () => {
+  for (const change of ['cancelled', 'missed_justified', 'missed_unjustified', 'cancelled-day', 'cancelled-event', 'revoked', 'inactive']) {
+    const date = '2026-11-30', f = await fixture({ date, times: [['18:00', '23:59']] });
+    await edit(f.rows[0], { checkIn: '18:00' });
+    const now = eventStartInstant('2026-12-01', '00:10', 'Europe/Lisbon');
+    const state = await readDailyQr(db, f.token, { now });
+    if (change === 'inactive') await db.collaborator.update({ where: { id: f.collaborator.id }, data: { status: 'inactive' } });
+    else if (change === 'cancelled-day') await db.event.update({ where: { id: f.event.id }, data: { cancelledDays: JSON.stringify([date]) } });
+    else if (change === 'cancelled-event') await db.event.update({ where: { id: f.event.id }, data: { status: 'cancelled' } });
+    else if (change === 'revoked') {
+      const qr = await ensureAssignmentQr(db, f.rows[0].id);
+      await db.qrCheckCode.update({ where: { id: qr.id }, data: { revokedAt: now } });
+    } else await edit(f.rows[0], { status: change });
+    await assert.rejects(readDailyQr(db, f.token, { now }));
+    await assert.rejects(registerDailyQr(db, f.token, 'check_out', {
+      assignmentId: f.rows[0].id, revision: state.revision,
+    }, { now }));
+    assert.equal((await saved(f.rows[0])).checkOut, null);
+    assert.equal((await logs(f)).length, 0);
+  }
+});
+
+test('concurrent next-month daily checkouts write once and never report a committed exit as expired', async () => {
+  const f = await fixture({ date: '2026-11-30', times: [['18:00', '23:59']] });
+  await edit(f.rows[0], { checkIn: '18:00' });
+  const now = eventStartInstant('2026-12-01', '00:10', 'Europe/Lisbon');
+  const state = await readDailyQr(db, f.token, { now });
+  const send = () => registerDailyQr(db, f.token, 'check_out', { assignmentId: f.rows[0].id, revision: state.revision }, { now });
+  const results = await Promise.allSettled([send(), send()]);
+  const successes = results.filter((result) => result.status === 'fulfilled');
+  assert.equal(successes.length, 1);
+  assert.equal(successes[0].value.checkoutReceipt.checkOut, '00:10');
+  assert.equal((await logs(f)).length, 1);
+  assert.equal((await saved(f.rows[0])).checkOut, '00:10');
+});
+
 test('public HTTP routes accept signed daily links, enforce request revisions and retain legacy routes', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: at('09:00:00') });
   process.env.DATABASE_URL = datasourceUrl;
@@ -431,6 +550,28 @@ test('public HTTP routes accept signed daily links, enforce request revisions an
     t.mock.timers.setTime(new Date('2026-10-26T00:00:00Z').getTime());
     assert.equal((await fetch(`${url}/day/${f.token}`)).status, 410);
     assert.equal((await fetch(`${url}/${qr.token}`)).status, 410);
+    const rollover = await fixture({ date: '2026-11-30', times: [['18:00', '23:59']] });
+    const rolloverUrl = `${url}/day/${rollover.token}`;
+    const sendRollover = (action, current) => fetch(`${rolloverUrl}/${action}`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assignmentId: rollover.rows[0].id, revision: current.revision }) });
+    t.mock.timers.setTime(eventStartInstant('2026-11-30', '18:00', 'Europe/Lisbon').getTime());
+    const rolloverInitial = await (await fetch(rolloverUrl)).json();
+    const rolloverEntry = await sendRollover('check-in', rolloverInitial);
+    assert.equal(rolloverEntry.status, 200);
+    const entered = await rolloverEntry.json();
+    t.mock.timers.setTime(eventStartInstant('2026-12-01', '00:10', 'Europe/Lisbon').getTime());
+    const rolloverState = await fetch(rolloverUrl);
+    assert.equal(rolloverState.status, 200);
+    assert.equal((await rolloverState.json()).activeAssignmentId, rollover.rows[0].id);
+    const rolloverExit = await sendRollover('check-out', entered);
+    assert.equal(rolloverExit.status, 200);
+    const receipt = (await rolloverExit.json()).checkoutReceipt;
+    assert.equal(receipt.assignmentDate, '2026-11-30');
+    assert.equal(receipt.checkOut, '00:10');
+    assert.equal((await fetch(rolloverUrl)).status, 410);
+    assert.equal((await sendRollover('check-out', entered)).status, 410);
+    assert.equal((await logs(rollover)).length, 2);
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     await prisma.$disconnect();

@@ -47,10 +47,10 @@ async function withFutureServices(db, collaboratorId, payload, now) {
 
 export async function readCollaboratorAttendanceLink(db, token, { now = new Date() } = {}) {
   const collaborator = await identity(db, token);
-  // Preview every future month without extending the active punching window.
+  // Future services are previews; already-started services can still close after month rollover.
   let payload;
   try {
-    payload = await readMonthlyPunchQr(db, createMonthlyPunchToken(collaborator.id, now), { now });
+    payload = await readMonthlyPunchQr(db, createMonthlyPunchToken(collaborator.id, now), { now, carryOpenServices: true });
   } catch (error) {
     if (error.code !== 'QR_MONTH_EMPTY') throw error;
     payload = { collaboratorName: collaborator.shortName || collaborator.name,
@@ -63,7 +63,7 @@ export async function readCollaboratorAttendanceLink(db, token, { now = new Date
 export async function registerCollaboratorAttendanceLink(db, token, action, request, { now = new Date(), ...options } = {}) {
   const collaborator = await identity(db, token);
   const result = await registerMonthlyPunchQr(db, createMonthlyPunchToken(collaborator.id, now), action, request, {
-    ...options, now, allowEmptyAfterCheckout: true,
+    ...options, now, allowEmptyAfterCheckout: true, carryOpenServices: true,
     authorize: (tx) => identity(tx, token),
   });
   return withFutureServices(db, collaborator.id, result, now);
@@ -79,7 +79,8 @@ export async function listCollaboratorAttendanceLinks(db, query = {}, { now = ne
   // Filter eligibility before pagination, including cancelled days stored on events.
   const assignments = await db.eventAssignment.findMany({
     where: { collaborator: { is: where }, status: { in: ['confirmed', 'confirmado'] },
-      OR: [{ assignmentDate: range }, { assignmentDate: null, event: { date: range } }] },
+      OR: [{ assignmentDate: range }, { assignmentDate: null, event: { date: range } },
+        { checkIn: { not: null, notIn: [''] }, OR: [{ checkOut: null }, { checkOut: '' }] }] },
     select: { collaboratorId: true, assignmentDate: true, status: true,
       event: { select: { date: true, status: true, cancelledDays: true } },
       qrCheckCode: { select: { revokedAt: true } } },

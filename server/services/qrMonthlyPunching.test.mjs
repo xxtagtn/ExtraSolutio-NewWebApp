@@ -142,7 +142,7 @@ test('administrative checkout deletion reopens the previous day; entry deletion 
   assert.equal((await logs(f)).length, 2);
 });
 
-test('late monthly checkout keeps the entry cooldown across midnight and leaves daily QR expiration unchanged', async () => {
+test('late checkout keeps the entry cooldown across midnight and single-service QR expiration unchanged', async () => {
   const f = await fixture();
   const first = await f.add('2026-10-10', { plannedCheckIn: '23:00', plannedCheckOut: '23:59' });
   await punch(f, 'check_in', at('2026-10-10', '23:50:00'));
@@ -154,8 +154,10 @@ test('late monthly checkout keeps the entry cooldown across midnight and leaves 
   const { registerPublicQr } = await import('./qrAttendance.js');
   const daily = createDailyQrToken(f.collaborator.id, '2026-10-10');
   const now = at('2026-10-11', '00:20:00');
-  await assert.rejects(readDailyQr(db, daily, { now }), { code: 'QR_EXPIRED' });
-  await assert.rejects(registerDailyQr(db, daily, 'check_out', { assignmentId: first.id, revision: state.active.revision }, { now }), { code: 'QR_EXPIRED' });
+  const dailyState = await readDailyQr(db, daily, { now });
+  assert.equal(dailyState.activeAssignmentId, first.id);
+  await assert.rejects(registerDailyQr(db, daily, 'check_in', { assignmentId: first.id, revision: dailyState.revision }, { now }), { code: 'QR_CHANGED' });
+  await assert.rejects(readDailyQr(db, daily, { now: at('2026-10-12', '00:00:00') }), { code: 'QR_EXPIRED' });
   const qr = await ensureAssignmentQr(db, first.id);
   await assert.rejects(registerPublicQr(db, qr.token, 'check_out', { now }), { code: 'QR_EXPIRED' });
   const after = await punch(f, 'check_out', now);

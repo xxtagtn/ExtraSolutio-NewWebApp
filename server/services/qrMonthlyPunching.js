@@ -47,16 +47,16 @@ async function closingRows(db, collaboratorId, cycle, now) {
     cycle: { ...cycle, historyFrom: lastMonthDay(cycle) } })).filter((row) => closingShift(row, cycle, now));
 }
 
-function openMonthlyCheckout(row, cycle, now) {
+function openMonthlyCheckout(row, cycle, now, carryOpenServices = false) {
   const day = eventDayKey(row.assignmentDate || row.event.date);
   return monthlyQrEligible(row) && Boolean(row.checkIn && !row.checkOut)
-    && day >= cycle.historyFrom && day < cycle.servicesUntil && now <= cycle.expiresAt
+    && (carryOpenServices || day >= cycle.historyFrom) && day < cycle.servicesUntil && now <= cycle.expiresAt
     && now >= qrUsageWindow({ assignment: row, event: row.event }).startsAt;
 }
 
-function pending(row, now, cycle) {
+function pending(row, now, cycle, carryOpenServices = false) {
   return !(row.checkIn && row.checkOut) && (now <= qrUsageWindow({ assignment: row, event: row.event }).expiresAt
-    || (cycle && openMonthlyCheckout(row, cycle, now)));
+    || (cycle && openMonthlyCheckout(row, cycle, now, carryOpenServices)));
 }
 
 export function monthlyPunchServicePayload(row) {
@@ -71,14 +71,16 @@ export function monthlyPunchServicePayload(row) {
   };
 }
 
-export async function readMonthlyPunchQr(db, token, { now = new Date() } = {}) {
+export async function readMonthlyPunchQr(db, token, { now = new Date(), carryOpenServices = false } = {}) {
   const { collaboratorId, cycle, expired } = identity(token, now);
   await requireActiveQrCollaborator(db, collaboratorId);
-  const rows = expired ? await closingRows(db, collaboratorId, cycle, now) : await monthlyQrRows(db, { collaboratorId, now, cycle, includeExitLogs: true });
+  const rows = expired ? await closingRows(db, collaboratorId, cycle, now) : await monthlyQrRows(db, {
+    collaboratorId, now, cycle, includeExitLogs: true, includeOpenBeforeMonth: carryOpenServices,
+  });
   if (expired && !rows.length) throw expiredLink();
   let overnight = [];
   // The new month's link may finish an open overnight shift, within its original window.
-  if (!expired && cycle.day === cycle.historyFrom) {
+  if (!expired && !carryOpenServices && cycle.day === cycle.historyFrom) {
     const previous = new Date(`${cycle.historyFrom}T00:00:00Z`);
     previous.setUTCDate(previous.getUTCDate() - 1);
     overnight = (await monthlyQrRows(db, { collaboratorId, now,
@@ -87,13 +89,13 @@ export async function readMonthlyPunchQr(db, token, { now = new Date() } = {}) {
   }
   const all = [...overnight, ...rows];
   if (!all.length) throw publicQrError(410, 'Não existem serviços confirmados disponíveis neste mês.', 'QR_MONTH_EMPTY');
-  const remaining = all.filter((row) => pending(row, now, expired ? undefined : cycle));
+  const remaining = all.filter((row) => pending(row, now, expired ? undefined : cycle, carryOpenServices));
   const available = remaining.filter((row) => now >= qrUsageWindow({ assignment: row, event: row.event }).startsAt);
   const current = available.find((row) => row.checkIn && !row.checkOut) || available[0];
   const activeDay = current ? eventDayKey(current.assignmentDate || current.event.date) : null;
   const active = activeDay ? publicDailyPunchPayload(await readDailyQr(db, createDailyQrToken(collaboratorId, activeDay),
     { now, rowFilter: expired ? (row) => closingShift(row, cycle, now, false) : monthlyQrEligible,
-      allowExpiredCheckout: expired ? undefined : (row) => openMonthlyCheckout(row, cycle, now) })) : null;
+      allowExpiredCheckout: expired ? undefined : (row) => openMonthlyCheckout(row, cycle, now, carryOpenServices) })) : null;
   // Preserve the existing switch delay when checkout advances to a different service day.
   if (active) {
     for (const row of all) {
@@ -111,14 +113,14 @@ export async function readMonthlyPunchQr(db, token, { now = new Date() } = {}) {
   };
 }
 
-export async function registerMonthlyPunchQr(db, token, action, request = {}, { now = new Date(), audit = {}, afterWrite, authorize, allowEmptyAfterCheckout = false } = {}) {
+export async function registerMonthlyPunchQr(db, token, action, request = {}, { now = new Date(), audit = {}, afterWrite, authorize, allowEmptyAfterCheckout = false, carryOpenServices = false } = {}) {
   const { collaboratorId, cycle, expired } = identity(token, now);
   if (expired && action !== 'check_out') throw expiredLink();
-  const current = await readMonthlyPunchQr(db, token, { now });
+  const current = await readMonthlyPunchQr(db, token, { now, carryOpenServices });
   if (!current.activeDay) throw publicQrError(409, 'Não existem serviços disponíveis para picar neste momento.', 'QR_NOT_ACTIVE');
   const registered = await registerDailyQr(db, createDailyQrToken(collaboratorId, current.activeDay), action, request, {
     now, audit, afterWrite, rowFilter: expired ? (row) => closingShift(row, cycle, now, false) : monthlyQrEligible,
-    allowExpiredCheckout: expired ? undefined : (row) => openMonthlyCheckout(row, cycle, now),
+    allowExpiredCheckout: expired ? undefined : (row) => openMonthlyCheckout(row, cycle, now, carryOpenServices),
     // The monthly response selects the next day; the closed daily link may now be expired.
     readAfterWrite: false,
     authorize: async (tx) => {
@@ -127,7 +129,7 @@ export async function registerMonthlyPunchQr(db, token, action, request = {}, { 
       if (expired && !(await closingRows(tx, collaboratorId, cycle, now)).some((row) => row.id === Number(request.assignmentId))) {
         throw expiredLink();
       }
-      const fresh = await readMonthlyPunchQr(tx, token, { now });
+      const fresh = await readMonthlyPunchQr(tx, token, { now, carryOpenServices });
       if (fresh.activeDay !== current.activeDay) {
         throw publicQrError(409, 'Os serviços foram atualizados. Confirma o serviço e tenta novamente.', 'QR_CHANGED');
       }
@@ -138,7 +140,7 @@ export async function registerMonthlyPunchQr(db, token, action, request = {}, { 
   });
   let next;
   try {
-    next = await readMonthlyPunchQr(db, token, { now });
+    next = await readMonthlyPunchQr(db, token, { now, carryOpenServices });
   } catch (error) {
     // A permanent link can finish the previous month's only overnight service.
     if (allowEmptyAfterCheckout && action === 'check_out' && error.code === 'QR_MONTH_EMPTY') {

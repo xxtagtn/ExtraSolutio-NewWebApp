@@ -247,6 +247,154 @@ test('overnight shift crosses month/year boundary using the same fixed link', as
   assert.equal(exited.checkoutReceipt.assignmentId, row.id); assert.equal(exited.active, null);
 });
 
+test('November checkout at 00:10 survives month rollover without an overnight planned schedule', async () => {
+  const f = await fixture();
+  const row = await f.add('2026-11-30', { plannedCheckIn: '18:00', plannedCheckOut: '23:59' });
+  const entered = await punch(f, 'check_in', at('2026-11-30', '18:00'));
+  const now = at('2026-12-01', '00:10');
+  const before = await db.eventAssignment.findUnique({ where: { id: row.id } });
+  const state = await read(db, f.link.token, { now });
+  assert.equal(state.activeDay, '2026-11-30');
+  assert.equal(state.active.activeAssignmentId, row.id);
+  assert.equal(state.active.services[0].state.nextAction, 'check_out');
+  assert.equal(state.active.services[0].expired, false);
+  assert.deepEqual(await db.eventAssignment.findUnique({ where: { id: row.id } }), before);
+  const management = await list(db, { search: f.collaborator.name }, { now });
+  assert.equal(management.items[0]?.confirmedServices, 1);
+  // A page opened before midnight can submit its unchanged service revision.
+  const exited = await punch(f, 'check_out', now, entered);
+  assert.equal(exited.checkoutReceipt.assignmentId, row.id);
+  assert.equal(exited.active, null);
+  assert.deepEqual(exited.services, []);
+  const saved = await db.eventAssignment.findUnique({ where: { id: row.id } });
+  assert.equal(saved.checkIn, '18:00');
+  assert.equal(saved.checkOut, '00:10');
+  assert.deepEqual(saved.assignmentDate, before.assignmentDate);
+  const logs = await db.qrCheckLog.findMany({ where: { assignmentId: row.id }, orderBy: { recordedAt: 'asc' } });
+  assert.equal(logs.length, 2);
+  assert.deepEqual(logs[1].recordedAt, now);
+});
+
+test('open permanent-link services survive year, leap-month and Lisbon summer-time rollover with missing end times', async () => {
+  for (const [day, nextDay, undated] of [
+    ['2026-12-31', '2027-01-01', false],
+    ['2028-02-29', '2028-03-01', false],
+    ['2026-03-31', '2026-04-01', true],
+  ]) {
+    const f = await fixture();
+    await db.event.update({ where: { id: f.event.id }, data: { date: new Date(day), endTime: null } });
+    const row = await f.add(day, { plannedCheckOut: null, ...(undated ? { assignmentDate: null } : {}) });
+    const entered = await punch(f, 'check_in', at(day, '23:20'));
+    const now = at(nextDay, '00:10');
+    const state = await read(db, f.link.token, { now });
+    assert.equal(state.activeDay, day);
+    assert.equal(state.active.activeAssignmentId, row.id);
+    const exited = await punch(f, 'check_out', now, entered);
+    assert.equal(exited.checkoutReceipt.checkOut, '00:10');
+    assert.equal(exited.checkoutReceipt.assignmentDate, day);
+    assert.equal(exited.active, null);
+    assert.equal((await ensure(db, f.collaborator.id)).token, f.link.token);
+  }
+});
+
+test('month carryover preserves the 30-minute entry cooldown without extending legacy monthly tokens', async () => {
+  const f = await fixture();
+  const row = await f.add('2026-11-30', { plannedCheckIn: '23:00', plannedCheckOut: '23:59' });
+  await punch(f, 'check_in', at('2026-11-30', '23:50'));
+  const now = at('2026-12-01', '00:10');
+  const state = await read(db, f.link.token, { now });
+  assert.equal(state.active.services[0].checkOutRetryAfterMs, 10 * 60 * 1000);
+  await assert.rejects(punch(f, 'check_out', now, state), { code: 'QR_CHECKOUT_TOO_EARLY' });
+  assert.equal((await readDailyQr(db, createDailyQrToken(f.collaborator.id, '2026-11-30'), { now })).activeAssignmentId, row.id);
+  await assert.rejects(readMonthlyPunchQr(db, createMonthlyPunchToken(f.collaborator.id, at('2026-11-30')), { now }), { code: 'QR_EXPIRED' });
+  await assert.rejects(readMonthlyPunchQr(db, createMonthlyPunchToken(f.collaborator.id, now), { now }), { code: 'QR_MONTH_EMPTY' });
+  const exited = await punch(f, 'check_out', at('2026-12-01', '00:20'), state);
+  assert.equal(exited.checkoutReceipt.assignmentId, row.id);
+  assert.equal(await db.qrCheckLog.count({ where: { assignmentId: row.id } }), 2);
+});
+
+test('old open entries remain available after the first day but cannot reopen past unstarted services', async () => {
+  const f = await fixture();
+  const open = await f.add('2026-11-30', { checkIn: '18:00', plannedCheckOut: '23:00' });
+  const unopened = await f.add('2026-11-29');
+  await f.add('2026-11-28', { checkIn: '', checkOut: '' });
+  await f.add('2026-11-27', { checkIn: '09:00', checkOut: '12:00' });
+  const future = await f.add('2027-01-10');
+  const now = at('2026-12-02', '00:10');
+  const state = await read(db, f.link.token, { now });
+  assert.deepEqual(state.services.map((service) => service.assignmentId), [open.id, future.id]);
+  assert.equal(state.active.activeAssignmentId, open.id);
+  for (const id of [open.id, unopened.id, future.id]) {
+    await assert.rejects(register(db, f.link.token, 'check_in', { assignmentId: id, revision: state.active.revision }, { now }));
+  }
+  assert.equal(await db.qrCheckLog.count({ where: { collaboratorId: f.collaborator.id } }), 0);
+  const exited = await punch(f, 'check_out', now, state);
+  assert.equal(exited.active, null);
+  assert.deepEqual(exited.services.map((service) => service.assignmentId), [future.id]);
+  const refreshed = await read(db, f.link.token, { now: at('2026-12-02', '00:11') });
+  assert.equal(refreshed.active, null);
+  assert.deepEqual(refreshed.services.map((service) => service.assignmentId), [future.id]);
+});
+
+test('closing a carried service preserves the switch delay before a new-month entry', async () => {
+  const f = await fixture();
+  const previous = await f.add('2026-11-30', { plannedCheckIn: '18:00', plannedCheckOut: '23:00' });
+  const today = await f.add('2026-12-01');
+  await punch(f, 'check_in', at('2026-11-30', '18:00'));
+  const now = at('2026-12-01', '00:10');
+  assert.equal((await read(db, f.link.token, { now })).active.activeAssignmentId, previous.id);
+  const exited = await punch(f, 'check_out', now);
+  assert.equal(exited.active.activeAssignmentId, today.id);
+  assert.equal(exited.active.switchRetryAfterMs, 2000);
+  const refreshed = await read(db, f.link.token, { now });
+  assert.equal(refreshed.active.switchRetryAfterMs, 2000);
+  await assert.rejects(punch(f, 'check_in', now, refreshed), { code: 'QR_SERVICE_SWITCH' });
+  const entered = await punch(f, 'check_in', new Date(now.getTime() + 2100));
+  assert.equal(entered.active.services[0].checkIn, '00:10');
+});
+
+test('carryover never bypasses cancellation, absence, revocation, collaborator status or ownership', async () => {
+  for (const change of ['cancelled', 'missed_justified', 'missed_unjustified', 'pending_confirmation',
+    'cancelled-day', 'cancelled-event', 'revoked', 'inactive', 'other-person']) {
+    const f = await fixture();
+    const row = await f.add('2026-11-30', { checkIn: '18:00', plannedCheckOut: '23:00' });
+    const now = at('2026-12-01', '00:10');
+    const state = await read(db, f.link.token, { now });
+    let token = f.link.token;
+    if (change === 'cancelled-day') await db.event.update({ where: { id: f.event.id }, data: { cancelledDays: JSON.stringify(['2026-11-30']) } });
+    else if (change === 'cancelled-event') await db.event.update({ where: { id: f.event.id }, data: { status: 'cancelled' } });
+    else if (change === 'revoked') {
+      const qr = await ensureAssignmentQr(db, row.id);
+      await db.qrCheckCode.update({ where: { id: qr.id }, data: { revokedAt: now } });
+    } else if (change === 'inactive') await db.collaborator.update({ where: { id: f.collaborator.id }, data: { status: 'inactive' } });
+    else if (change === 'other-person') token = (await fixture()).link.token;
+    else await db.eventAssignment.update({ where: { id: row.id }, data: { status: change } });
+    if (change === 'inactive') await assert.rejects(read(db, token, { now }), { code: 'QR_NOT_FOUND' });
+    else assert.deepEqual((await read(db, token, { now })).services, []);
+    await assert.rejects(register(db, token, 'check_out', { assignmentId: row.id, revision: state.active.revision }, { now }));
+    assert.equal((await db.eventAssignment.findUnique({ where: { id: row.id } })).checkOut, null);
+    assert.equal(await db.qrCheckLog.count({ where: { assignmentId: row.id } }), 0);
+  }
+});
+
+test('concurrent carried-service checkouts commit once and stale entry removal cannot restore a past shift', async () => {
+  const f = await fixture();
+  const row = await f.add('2026-11-30', { checkIn: '18:00', plannedCheckOut: '23:00' });
+  const now = at('2026-12-01', '00:10');
+  const state = await read(db, f.link.token, { now });
+  const results = await Promise.allSettled([punch(f, 'check_out', now, state), punch(f, 'check_out', now, state)]);
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.equal(await db.qrCheckLog.count({ where: { assignmentId: row.id, action: 'check_out' } }), 1);
+  await db.eventAssignment.update({ where: { id: row.id }, data: { checkOut: null } });
+  const reopened = await read(db, f.link.token, { now });
+  assert.equal(reopened.active.activeAssignmentId, row.id);
+  await db.eventAssignment.update({ where: { id: row.id }, data: { checkIn: null } });
+  assert.equal((await read(db, f.link.token, { now })).active, null);
+  await assert.rejects(punch(f, 'check_out', now, reopened));
+  assert.equal((await db.eventAssignment.findUnique({ where: { id: row.id } })).checkOut, null);
+  assert.equal(await db.qrCheckLog.count({ where: { assignmentId: row.id, action: 'check_out' } }), 1);
+});
+
 test('legacy monthly, daily and single-service URLs cannot bypass inactive status', async () => {
   const f = await fixture(); const row = await f.add('2026-10-15');
   const qr = await ensureAssignmentQr(db, row.id), now = at('2026-10-15');
@@ -399,5 +547,49 @@ test('HTTP read and POST return neutral 404, no cache, while management generate
       assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
       assert.deepEqual(await response.json(), { message: 'Este endereço não está disponível.', code: 'QR_NOT_FOUND' });
     }
+  } finally { await new Promise((done) => server.close(done)); }
+});
+
+test('real HTTP permanent-link checkout succeeds at December 00:10 using the November page revision', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: at('2026-11-30', '18:00') });
+  process.env.DATABASE_URL = datasourceUrl;
+  const { qrPublicRouter } = await import('../routes/qrCheckins.js');
+  applicationDb = (await import('../prisma.js')).prisma;
+  const f = await fixture();
+  const row = await f.add('2026-11-30', { plannedCheckIn: '18:00', plannedCheckOut: '23:59' });
+  const app = express(); app.use(express.json()); app.use('/api/qr-check', qrPublicRouter);
+  app.use((error, _req, res, _next) => res.status(error.statusCode || 500).json({ message: error.message, code: error.code }));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}/api/qr-check/link/${f.link.token}`;
+  const send = (action, state) => fetch(`${url}/${action}`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ assignmentId: row.id, revision: state.active?.revision }) });
+  try {
+    const initialResponse = await fetch(url);
+    assert.equal(initialResponse.status, 200);
+    const entryResponse = await send('check-in', await initialResponse.json());
+    assert.equal(entryResponse.status, 200);
+    const entered = await entryResponse.json();
+    t.mock.timers.setTime(at('2026-12-01', '00:10').getTime());
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const state = await response.json();
+    assert.equal(state.activeDay, '2026-11-30');
+    assert.equal(state.active.activeAssignmentId, row.id);
+    const exitResponse = await send('check-out', entered);
+    assert.equal(exitResponse.status, 200);
+    const exited = await exitResponse.json();
+    assert.equal(exited.checkoutReceipt.assignmentDate, '2026-11-30');
+    assert.equal(exited.checkoutReceipt.checkOut, '00:10');
+    assert.equal(exited.permanent, true);
+    assert.equal(exited.active, null);
+    assert.deepEqual(exited.services, []);
+    assert.equal((await send('check-out', entered)).status, 409);
+    assert.equal(await db.qrCheckLog.count({ where: { assignmentId: row.id, action: 'check_out' } }), 1);
+    const saved = await db.eventAssignment.findUnique({ where: { id: row.id } });
+    assert.equal(saved.checkIn, '18:00');
+    assert.equal(saved.checkOut, '00:10');
+    assert.deepEqual(saved.assignmentDate, new Date('2026-11-30'));
   } finally { await new Promise((done) => server.close(done)); }
 });

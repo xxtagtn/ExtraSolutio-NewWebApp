@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isAssignmentOnCancelledDay } from '../../src/utils/eventCancelledDays.js';
+import { eventDayKey, isAssignmentOnCancelledDay } from '../../src/utils/eventCancelledDays.js';
 import { communicationAssignmentSchedule } from '../../src/utils/communicationCenter.js';
 import { communicationQrWindow } from '../utils/communicationQrWindow.js';
 import { eventStartInstant } from '../utils/eventTime.js';
@@ -35,7 +35,16 @@ function overlaps(a, b) {
   return !first || !second || (first.startsAt < second.endsAt && second.startsAt < first.endsAt);
 }
 
-async function dailyState(db, token, now, { preview = false, rowFilter, allowExpiredCheckout } = {}) {
+function openDailyCheckout(row, now) {
+  if (!row.checkIn || row.checkOut) return false;
+  const afterNextDay = new Date(`${eventDayKey(row.assignmentDate || row.event.date)}T00:00:00Z`);
+  afterNextDay.setUTCDate(afterNextDay.getUTCDate() + 2);
+  // An unplanned late finish gets the same next-day limit as a planned overnight shift.
+  return now >= qrUsageWindow({ assignment: row, event: row.event }).startsAt
+    && now < eventStartInstant(afterNextDay, '00:00', process.env.APP_TIMEZONE || 'Europe/Lisbon');
+}
+
+async function dailyState(db, token, now, { preview = false, rowFilter, allowExpiredCheckout, completedCheckoutId } = {}) {
   const identity = readDailyQrToken(token);
   if (!identity) throw publicQrError(404, 'Link diário inválido.', 'QR_INVALID');
   await requireActiveQrCollaborator(db, identity.collaboratorId);
@@ -73,7 +82,8 @@ async function dailyState(db, token, now, { preview = false, rowFilter, allowExp
   }
   const expiresAt = Math.max(...windows.map((window) => window.expiresAt.getTime()));
   const extended = rows.map((row) => Boolean(row.checkIn && !row.checkOut && allowExpiredCheckout?.(row)));
-  if (now.getTime() > expiresAt && !extended.some(Boolean)) {
+  const acknowledgeCheckout = rows.some((row) => row.id === completedCheckoutId && row.checkIn && row.checkOut);
+  if (now.getTime() > expiresAt && !extended.some(Boolean) && !acknowledgeCheckout) {
     throw publicQrError(410, 'Este link diário está expirado.', 'QR_EXPIRED');
   }
   const available = rows.filter((row, index) => (now <= windows[index].expiresAt || extended[index]) && !(row.checkIn && row.checkOut));
@@ -125,7 +135,7 @@ function payload(state, now) {
   };
 }
 
-export async function readDailyQr(db, token, { now = new Date(), rowFilter, allowExpiredCheckout } = {}) {
+export async function readDailyQr(db, token, { now = new Date(), rowFilter, allowExpiredCheckout = (row) => openDailyCheckout(row, now) } = {}) {
   return payload(await dailyState(db, token, now, { preview: true, rowFilter, allowExpiredCheckout }), now);
 }
 
@@ -147,7 +157,7 @@ export function publicDailyPunchPayload(state) {
     ...(state.checkoutReceipt ? { checkoutReceipt: state.checkoutReceipt } : {}) };
 }
 
-export async function registerDailyQr(db, token, action, request = {}, { now = new Date(), audit = {}, rowFilter, authorize, allowExpiredCheckout, readAfterWrite = true, afterWrite } = {}) {
+export async function registerDailyQr(db, token, action, request = {}, { now = new Date(), audit = {}, rowFilter, authorize, allowExpiredCheckout = (row) => openDailyCheckout(row, now), readAfterWrite = true, afterWrite } = {}) {
   const updated = await registerPublicQr(db, token, action, {
     now, audit, serializable: true, afterWrite,
     allowExpiredCheckout: allowExpiredCheckout ? (qr) => allowExpiredCheckout(qr.assignment) : undefined,
@@ -171,6 +181,9 @@ export async function registerDailyQr(db, token, action, request = {}, { now = n
     },
   });
   const receipt = action === 'check_out' ? publicQrCheckoutReceipt(updated) : null;
-  const state = readAfterWrite ? await readDailyQr(db, token, { now, rowFilter, allowExpiredCheckout }) : null;
+  // A committed late checkout must receive its receipt even though subsequent GETs are expired.
+  const state = readAfterWrite ? payload(await dailyState(db, token, now, {
+    preview: true, rowFilter, allowExpiredCheckout, completedCheckoutId: receipt?.assignmentId,
+  }), now) : null;
   return receipt ? { ...state, checkoutReceipt: receipt } : state;
 }

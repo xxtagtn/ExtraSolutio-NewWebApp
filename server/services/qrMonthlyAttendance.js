@@ -7,7 +7,7 @@ import { createDailyQrToken } from '../utils/qrDailyToken.js';
 import { qrUsageWindow } from '../utils/qrCheckins.js';
 import { publicQrPlannedSchedule, publicQrValidation } from '../utils/qrConsultation.js';
 import { publicQrError } from './qrAttendance.js';
-import { readDailyQr, registerDailyQr } from './qrDailyAttendance.js';
+import { QR_SERVICE_SWITCH_DELAY_MS, readDailyQr, registerDailyQr } from './qrDailyAttendance.js';
 import { publicUniform } from '../utils/publicUniform.js';
 
 export function monthlyQrEligible(row) {
@@ -23,16 +23,25 @@ function identity(token, now) {
   return result;
 }
 
-export async function monthlyQrRows(db, { now = new Date(), collaboratorId, eventId, cycle = monthlyQrCycle(now), includeEntryLogs = false, includeExitLogs = false, includeFuture = false } = {}) {
+export async function monthlyQrRows(db, { now = new Date(), collaboratorId, eventId, cycle = monthlyQrCycle(now), includeEntryLogs = false, includeExitLogs = false, includeFuture = false, includeOpenBeforeMonth = false } = {}) {
   const from = new Date(`${cycle.historyFrom}T00:00:00Z`);
   const until = new Date(`${cycle.servicesUntil}T00:00:00Z`);
   // Monthly links stay bounded; permanent-link previews can include later months.
   const range = { gte: from, ...(!includeFuture ? { lt: until } : {}) };
+  const carryover = includeOpenBeforeMonth ? [{ AND: [
+    { OR: [{ assignmentDate: { lt: from } }, { assignmentDate: null, event: { date: { lt: from } } }] },
+    { OR: [
+      { checkIn: { not: null, notIn: [''] }, OR: [{ checkOut: null }, { checkOut: '' }] },
+      // Retain a just-closed service briefly so advancing months cannot bypass the switch delay.
+      ...(includeExitLogs ? [{ qrCheckLogs: { some: { action: 'check_out',
+        recordedAt: { gte: new Date(now.getTime() - QR_SERVICE_SWITCH_DELAY_MS), lte: now } } } }] : []),
+    ] },
+  ] }] : [];
   const found = await db.eventAssignment.findMany({
     where: {
       ...(collaboratorId ? { collaboratorId } : {}),
       ...(eventId ? { eventId } : {}), status: { in: ['confirmed', 'confirmado'] },
-      OR: [{ assignmentDate: range }, { assignmentDate: null, event: { date: range } }],
+      OR: [{ assignmentDate: range }, { assignmentDate: null, event: { date: range } }, ...carryover],
     },
     include: {
       event: { include: { client: { select: { name: true } } } },
