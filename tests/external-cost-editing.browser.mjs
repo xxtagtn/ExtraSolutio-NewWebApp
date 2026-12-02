@@ -27,7 +27,7 @@ const fixture = () => ({ id: 42, name: 'Evento parceiros QA', date: '2026-10-20'
 async function noOverflow(page, locator) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, 'Page horizontal overflow');
   assert.equal(await locator.evaluate((element) => element.scrollWidth > element.clientWidth + 1), false, 'Panel horizontal overflow');
-  const bad = await locator.locator('button, input, select').evaluateAll((elements) => elements.filter((element) => {
+  const bad = await locator.locator('button, input, select, textarea').evaluateAll((elements) => elements.filter((element) => {
     const rect = element.getBoundingClientRect();
     return rect.width > 0 && (rect.left < -1 || rect.right > innerWidth + 1 || element.scrollWidth > element.clientWidth + 1);
   }).map((element) => element.textContent || element.getAttribute('aria-label') || element.tagName));
@@ -78,6 +78,17 @@ try {
     await card.getByRole('button', { name: 'Editar custo externo Parceiro A' }).click();
     await dialog.getByLabel('Custo parceiro', { exact: true }).fill('600');
     await dialog.getByLabel('Margem %', { exact: true }).fill('25');
+    const description = dialog.getByRole('textbox', { name: /^Descrição/ });
+    const longDescription = 'Menu de bebidas para o evento: agua, sumos, refrigerantes e cafe.\nEntrega no local, montagem do bar e recolha do material no final do servico.\nInclui copos, gelo e apoio durante todo o evento.';
+    await description.fill(longDescription);
+    assert.equal(await description.evaluate((element) => element.tagName), 'TEXTAREA');
+    assert.equal(await description.getAttribute('maxlength'), null);
+    assert.equal(await description.evaluate((element) => {
+      const field = element.getBoundingClientRect();
+      const grid = element.closest('.budget-external-grid').getBoundingClientRect();
+      return Math.abs(field.width - grid.width) < 2 && field.height >= 100
+        && getComputedStyle(element).resize === 'vertical';
+    }), true, 'Description spans the whole form and can be resized vertically');
     assert.match(await dialog.locator('.budget-external-result').textContent(), /922,50/);
     await noOverflow(page, dialog);
     await dialog.screenshot({ path: `${output}/editor-${width}.png` });
@@ -85,10 +96,12 @@ try {
     await card.getByText(money(922.5), { exact: true }).waitFor();
     assert.equal(stored.totalCost, 600); assert.equal(stored.totalRevenue, 922.5); assert.equal(stored.taxAmount, 172.5);
     assert.equal(JSON.parse(stored.externalCosts)[0].id, 'partner-a');
+    assert.equal(JSON.parse(stored.externalCosts)[0].description, longDescription);
     await open();
     await card.getByRole('button', { name: 'Editar custo externo Parceiro A' }).click();
     assert.equal(await dialog.getByLabel('Custo parceiro', { exact: true }).inputValue(), '600');
     assert.equal(await dialog.getByLabel('Margem %', { exact: true }).inputValue(), '25');
+    assert.equal(await dialog.getByRole('textbox', { name: /^Descrição/ }).inputValue(), longDescription);
     await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
     const first = JSON.parse(stored.externalCosts)[0];
     await card.getByRole('button', { name: 'Adicionar custo externo/parceiro', exact: true }).click();

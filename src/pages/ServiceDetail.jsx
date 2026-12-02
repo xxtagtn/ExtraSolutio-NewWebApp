@@ -39,6 +39,7 @@ import { clientReceiptTaxSummary } from '../utils/clientReceiptTax.js';
 import { clientPaymentAdjustment, paymentFinancialSnapshot } from '../utils/clientPaymentAdjustment.js';
 import Modal from '../components/UI/Modal.jsx';
 import ExternalCostsEditor from '../components/Finance/ExternalCostsEditor.jsx';
+import { clientBillingDuration } from '../utils/clientHourBilling.js';
 import EmptyState from '../components/UI/EmptyState.jsx';
 import TimeInput from '../components/UI/TimeInput.jsx';
 import { useToast } from '../components/UI/ToastProvider.jsx';
@@ -2168,8 +2169,8 @@ export default function ServiceDetail() {
         <div className="service-detail-grid">
           <Card title="Resumo financeiro" className="service-detail-card service-detail-cost-summary">
             <div className="event-finance-hours">
-              <div><Clock size={20} aria-hidden="true" /><span>Horas Reais<strong data-finance-metric="Horas Reais">{durationHours(parseNumber(service?.realHours))}</strong></span></div>
-              <div><Clock size={20} aria-hidden="true" /><span>Horas Faturáveis<strong data-finance-metric="Horas Faturáveis">{durationHours(parseNumber(service?.billableHours))}</strong></span></div>
+              <div><Clock size={20} aria-hidden="true" /><span>Horas Reais<strong data-finance-metric="Horas Reais">{clientBillingDuration(parseNumber(service?.realHours), service)}</strong></span></div>
+              <div><Clock size={20} aria-hidden="true" /><span>Horas Faturáveis<strong data-finance-metric="Horas Faturáveis">{clientBillingDuration(parseNumber(service?.billableHours), service)}</strong></span></div>
             </div>
             <table className="event-finance-comparison" aria-label="Comparação de custos internos e valores cobrados ao cliente">
               <thead><tr>

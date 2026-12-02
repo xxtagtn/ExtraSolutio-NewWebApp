@@ -5,6 +5,7 @@ import {
 } from '../../src/utils/budgetComposition.js';
 import { normalizeExternalCosts } from '../../src/utils/externalCosts.js';
 import { normalizeStaffVatRate } from '../../src/utils/eventSalesTax.js';
+import { normalizeHourBillingMode, normalizeHourBillingDate } from '../utils/clientHourBillingConfig.js';
 import { normalizeAssignmentDrafts } from '../../src/utils/serviceAssignmentDrafts.js';
 import { normalizeTravelCars } from '../../src/utils/travelCalculator.js';
 import { travelConfiguration } from '../../src/utils/staffTravel.js';
@@ -251,6 +252,8 @@ export function normalizeEvent(input) {
     realHours: parseDecimal(input.realHours),
     billableHours: parseDecimal(input.billableHours),
     minimumHoursSnapshot: parseDecimal(input.minimumHoursSnapshot),
+    clientHourBillingMode: normalizeHourBillingMode(input.clientHourBillingMode),
+    clientHourBillingEffectiveFrom: normalizeHourBillingDate(input.clientHourBillingEffectiveFrom),
     statusMode: normalizeStatusMode(input.statusMode),
     guestsCount: asInt(input.guestsCount),
     requiredRoles: input.requiredRoles === undefined ? undefined : JSON.stringify(
@@ -352,6 +355,8 @@ export function normalizeClient(input, existing = null) {
     minimumHours: input.minimumHours === undefined
       ? undefined
       : Math.max(0, parseDecimal(input.minimumHours) || 0),
+    hourBillingMode: normalizeHourBillingMode(input.hourBillingMode),
+    hourBillingEffectiveFrom: normalizeHourBillingDate(input.hourBillingEffectiveFrom),
     prepaymentPercent: input.prepaymentPercent === undefined
       ? undefined
       : Math.max(0, parseDecimal(input.prepaymentPercent) || 0),

@@ -8,7 +8,8 @@ import { activeEventAssignments, assignmentEventDay, eventDayKey } from './event
 import { billableEventAssignments } from './eventFinancialRules.js';
 import { isFinanceReadyEvent } from './financeReadiness.js';
 import { isExternalOnlyService } from './externalServiceWorkflow.js';
-import { clientChargeHours, staffWorkedHours } from './serviceFinance.js';
+import { staffWorkedHours } from './serviceFinance.js';
+import { clientBillingChargeHours } from './clientHourBilling.js';
 import { applyAttendancePrintSettings } from './eventAttendanceExcel.js';
 
 const staffRows = (event) => billableEventAssignments(activeEventAssignments(event))
@@ -49,7 +50,7 @@ export function createArchiveEventWorkbook(events, XLSX, { archived = true } = {
     for (const row of rows) {
       const validated = hasValidatedHours(row);
       const staffTime = validated ? duration(staffWorkedHours(row)) : '';
-      const billedTime = validated ? duration(clientChargeHours(row, '', '', event.minimumHoursSnapshot)) : '';
+      const billedTime = validated ? duration(clientBillingChargeHours(row, { ...event, startTime: '', endTime: '' })) : '';
       if (validated) {
         staff += staffTime;
         billed += billedTime;

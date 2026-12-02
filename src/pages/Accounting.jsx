@@ -19,6 +19,7 @@ import {
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Badge from '../components/UI/Badge.jsx';
+import { clientBillingDuration, clientHourBillingLabel, clientHourBillingSummaryLabel } from '../utils/clientHourBilling.js';
 import Card from '../components/UI/Card.jsx';
 import { clientPaymentSummary } from '../utils/clientPayment.js';
 import { clientBillingAdjustment } from '../utils/clientPaymentTotal.js';
@@ -504,7 +505,7 @@ function ClientFinancialEventTable({
         ? `${operationalSummary.collaboratorCount} ${operationalSummary.collaboratorCount === 1 ? 'colaborador' : 'colaboradores'}`
         : '',
       operationalSummary.billableHours > 0
-        ? `${durationHours(operationalSummary.billableHours)} faturadas`
+        ? `${clientBillingDuration(operationalSummary.billableHours, event)} faturadas`
         : '',
     ].filter(Boolean);
 
@@ -666,11 +667,15 @@ function ClientFinancialEventTable({
               <div><span>Colaboradores</span><strong>{selectedOperationalSummary.collaboratorCount || '-'}</strong></div>
               <div><span>Horas faturadas</span><strong>
                 {selectedOperationalSummary.billableHours > 0
-                  ? durationHours(selectedOperationalSummary.billableHours)
+                  ? clientBillingDuration(selectedOperationalSummary.billableHours, selectedEvent)
                   : '-'}
               </strong></div>
               <div><span>Estado do evento</span><strong>{operationalStatusLabel(selectedEvent.status || selectedEvent.operationalStatus || selectedEvent.serviceStatus)}</strong></div>
               <div><span>Faturação</span><strong>{statusLabel(BILLING_STATUS, selectedEvent.billingStatus || 'pending')}</strong></div>
+              {selectedEvent.clientHourBillingMode === 'minute' ? <>
+                <div><span>Cálculo das horas a faturar</span><strong>{clientHourBillingSummaryLabel([selectedEvent]) || clientHourBillingLabel(selectedEvent)}</strong></div>
+                <div><span>Regra aplicada desde</span><strong>{selectedEvent.clientHourBillingEffectiveFrom ? date.format(new Date(selectedEvent.clientHourBillingEffectiveFrom)) : '-'}</strong></div>
+              </> : null}
             </div>
 
             <section className="finance-event-schedules">
@@ -700,7 +705,7 @@ function ClientFinancialEventTable({
                           </strong>
                           <small>{day.collaboratorCount} {day.collaboratorCount === 1 ? 'colaborador' : 'colaboradores'}</small>
                         </div>
-                        <span>{durationHours(day.billableHours)} faturadas</span>
+                        <span>{clientBillingDuration(day.billableHours, selectedEvent)} faturadas</span>
                         <div className="finance-event-day-summary__value">
                           <small>Serviços a cobrar</small>
                           <strong>{day.pricingComplete ? money.format(day.billableValue) : '-'}</strong>
@@ -715,8 +720,8 @@ function ClientFinancialEventTable({
                               <span>{entry.role} · {entry.validatedScheduleLabel}</span>
                               <small>
                                 {entry.hasBillableRate && entry.clientRate > 0
-                                  ? `${durationHours(entry.billableHours)} × ${money.format(entry.clientRate)}/h = ${money.format(entry.billableValue)}`
-                                  : `${durationHours(entry.billableHours)} faturadas · tarifa por configurar`}
+                                  ? `${clientBillingDuration(entry.billableHours, selectedEvent)} × ${money.format(entry.clientRate)}/h = ${money.format(entry.billableValue)}`
+                                  : `${clientBillingDuration(entry.billableHours, selectedEvent)} faturadas · tarifa por configurar`}
                               </small>
                             </li>
                           ))}
@@ -730,8 +735,8 @@ function ClientFinancialEventTable({
                                   <span>
                                     {group.role}
                                     {group.priced
-                                      ? ` · ${durationHours(group.hours)} × ${money.format(group.rate)}/h`
-                                      : ` · ${durationHours(group.hours)} · tarifa por configurar`}
+                                      ? ` · ${clientBillingDuration(group.hours, selectedEvent)} × ${money.format(group.rate)}/h`
+                                      : ` · ${clientBillingDuration(group.hours, selectedEvent)} · tarifa por configurar`}
                                   </span>
                                   <strong>{group.priced ? money.format(group.value) : '-'}</strong>
                                 </li>
@@ -755,7 +760,7 @@ function ClientFinancialEventTable({
 
               <footer className="finance-event-schedules__totals">
                 <span>Total colaboradores <strong>{selectedOperationalSummary.collaboratorCount}</strong></span>
-                <span>Total horas faturadas <strong>{durationHours(selectedOperationalSummary.billableHours)}</strong></span>
+                <span>Total horas faturadas <strong>{clientBillingDuration(selectedOperationalSummary.billableHours, selectedEvent)}</strong></span>
               </footer>
             </section>
 
@@ -1112,7 +1117,7 @@ function ClientFinancialWorkspace({
                         }
                       }}
                     >
-                      <td data-label="Cliente"><span className="finance-client-summary-name">{isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}<strong>{row.clientName}</strong></span></td>
+                      <td data-label="Cliente"><span className="finance-client-summary-name">{isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}<strong>{row.clientName}</strong>{clientHourBillingSummaryLabel(row.events) ? <Badge tone="info">{clientHourBillingSummaryLabel(row.events)}</Badge> : null}</span></td>
                       <td data-label="Eventos/Serviços">{row.eventCount}</td>
                       <td data-label="Por faturar"><ClientSummaryAmount total={row.pendingBilling} base={row.pendingBillingBase} pending={row.allocationRequired} rounding={row.billingVatRounding} /></td>
                       <td data-label="Ajustes">{money.format(row.adjustments)}</td>

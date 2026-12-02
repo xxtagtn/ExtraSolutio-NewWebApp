@@ -19,6 +19,9 @@ import Card from '../components/UI/Card.jsx';
 import Badge from '../components/UI/Badge.jsx';
 import IconButton from '../components/UI/IconButton.jsx';
 import Modal from '../components/UI/Modal.jsx';
+import { CLIENT_HOUR_BILLING_OPTIONS } from '../utils/clientHourBilling.js';
+import HourBillingDateConfirmation from '../components/Finance/HourBillingDateConfirmation.jsx';
+import { hourBillingChangeNeedsConfirmation } from '../utils/hourBillingDateConfirmation.js';
 import { useToast } from '../components/UI/ToastProvider.jsx';
 import { useApi } from '../hooks/useApi.js';
 import { api } from '../utils/api.js';
@@ -76,6 +79,8 @@ function emptyForm() {
     paymentTerm: '',
     paymentTermDays: '',
     minimumHours: '',
+    hourBillingMode: 'rounded',
+    hourBillingEffectiveFrom: '',
     roleRates: [],
     defaultUniform: '',
     defaultOnsiteContactName: '',
@@ -194,6 +199,7 @@ export default function Clients() {
   const [form, setForm] = useState(emptyForm());
   const [formBaseline, setFormBaseline] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [confirmBillingDate, setConfirmBillingDate] = useState(false);
   const [formError, setFormError] = useState('');
   const toast = useToast();
 
@@ -271,6 +277,8 @@ export default function Clients() {
       paymentTerm: row.paymentTerm || '',
       paymentTermDays: row.paymentTermDays ?? '',
       minimumHours: Number(row.minimumHours || 0) > 0 ? String(row.minimumHours) : '',
+      hourBillingMode: row.hourBillingMode || 'rounded',
+      hourBillingEffectiveFrom: String(row.hourBillingEffectiveFrom || '').slice(0, 10),
       roleRates: parseRoleRates(row.roleRates).map((item) => ({ role: item.role, rate: formatRate(item.rate) })),
       defaultUniform: row.defaultUniform || '',
       defaultOnsiteContactName: row.defaultOnsiteContactName || '',
@@ -290,16 +298,23 @@ export default function Clients() {
   function closeForm(force = false) {
     if (!force && !confirmDiscardChanges(formHasChanges(formBaseline, form))) return;
     setFormOpen(false);
+    setConfirmBillingDate(false);
     setForm(emptyForm());
     setFormBaseline(emptyForm());
     setEditing(null);
     setFormError('');
   }
 
-  async function submit(event) {
-    event.preventDefault();
+  async function submit(event, confirmed = false) {
+    event?.preventDefault();
     if (!form.billingMethod || !form.paymentTerm) {
       setFormError('Seleciona o método de faturação e o prazo de pagamento deste cliente.');
+      return;
+    }
+    if (!confirmed && editing && hourBillingChangeNeedsConfirmation({
+      mode: editing.hourBillingMode, effectiveFrom: editing.hourBillingEffectiveFrom,
+    }, { mode: form.hourBillingMode, effectiveFrom: form.hourBillingEffectiveFrom })) {
+      setConfirmBillingDate(true);
       return;
     }
     setSaving(true);
@@ -309,6 +324,7 @@ export default function Clients() {
         ...form,
         paymentTermDays: form.paymentTerm === 'custom' && form.paymentTermDays !== '' ? Number(form.paymentTermDays) : null,
         minimumHours: form.minimumHours === '' ? 0 : Number(String(form.minimumHours).replace(',', '.')),
+        hourBillingEffectiveFrom: form.hourBillingEffectiveFrom || null,
         billingCustomRule: form.billingMethod === 'custom' ? form.billingCustomRule : null,
         defaultUniform: form.defaultUniform || null,
         defaultOnsiteContactName: null,
@@ -369,6 +385,11 @@ export default function Clients() {
         icon: Shirt,
         label: 'Uniforme habitual',
         value: row.defaultUniform || 'Definir no evento',
+      },
+      {
+        icon: Clock3,
+        label: 'Cálculo das horas a faturar',
+        value: `${CLIENT_HOUR_BILLING_OPTIONS.find((option) => option.value === (row.hourBillingMode || 'rounded'))?.label}${row.hourBillingMode === 'minute' && row.hourBillingEffectiveFrom ? ` · desde ${formatDate(row.hourBillingEffectiveFrom)}` : ''}`,
       },
       {
         icon: CreditCard,
@@ -604,8 +625,11 @@ export default function Clients() {
       )}
 
       {formOpen ? (
-        <Modal title={editing ? 'Editar Cliente' : 'Novo Cliente'} onClose={() => closeForm()}>
-          <form className="resource-form" onSubmit={submit}>
+        <Modal title={confirmBillingDate ? 'Confirmar alteração do cálculo' : editing ? 'Editar Cliente' : 'Novo Cliente'} onClose={() => confirmBillingDate ? setConfirmBillingDate(false) : closeForm()}>
+          {confirmBillingDate ? <HourBillingDateConfirmation onCancel={() => setConfirmBillingDate(false)} onConfirm={() => {
+            setConfirmBillingDate(false);
+            submit(null, true);
+          }} /> : <form className="resource-form" onSubmit={submit}>
             <div className="form-grid">
               <label>Tipo de cliente
                 <select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })}>
@@ -669,6 +693,17 @@ export default function Clients() {
                   </div>
                 </header>
                 <div className="client-inline-grid">
+                  <label>Cálculo das horas a faturar
+                    <select aria-label="Cálculo das horas a faturar" value={form.hourBillingMode} onChange={(event) => setForm({ ...form,
+                      hourBillingMode: event.target.value,
+                      hourBillingEffectiveFrom: form.hourBillingEffectiveFrom || (event.target.value === 'minute' ? new Date().toLocaleDateString('sv-SE') : ''),
+                    })}>
+                      {CLIENT_HOUR_BILLING_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                  </label>
+                  <label>Aplicar aos serviços a partir de
+                    <input type="date" required={form.hourBillingMode === 'minute'} value={form.hourBillingEffectiveFrom} onChange={(event) => setForm({ ...form, hourBillingEffectiveFrom: event.target.value })} />
+                  </label>
                   <label>Uniforme habitual
                     <select value={form.defaultUniform} onChange={(event) => setForm({ ...form, defaultUniform: event.target.value })}>
                       <option value="">Definir no evento</option>
@@ -742,7 +777,7 @@ export default function Clients() {
               <button className="secondary-button" type="button" onClick={() => closeForm()}>Cancelar</button>
               <button className="command-button" type="submit" disabled={saving}>{saving ? 'A guardar...' : 'Guardar'}</button>
             </footer>
-          </form>
+          </form>}
         </Modal>
       ) : null}
     </div>

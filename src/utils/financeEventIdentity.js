@@ -1,8 +1,6 @@
 import { roundMoney } from '../../shared/money.js';
-import {
-  clientChargeHours,
-  roundedClockTime,
-} from './serviceFinance.js';
+import { roundedClockTime } from './serviceFinance.js';
+import { clientBillingChargeHours } from './clientHourBilling.js';
 import { clientRateForAssignment } from './eventFinancialRules.js';
 
 const INACTIVE_ASSIGNMENT_STATUSES = new Set(['cancelled', 'canceled', 'removed']);
@@ -112,6 +110,7 @@ function collaboratorKey(assignment, index) {
 }
 
 export function financeEventOperationalSummary(event = {}) {
+  const summaryHours = (hours) => event.clientHourBillingMode === 'minute' ? hours : Number(hours.toFixed(2));
   const assignments = (event.assignments || []).filter(isBillableAssignment);
   const collaborators = new Set();
   const scheduleGroups = new Map();
@@ -121,12 +120,7 @@ export function financeEventOperationalSummary(event = {}) {
     const personKey = collaboratorKey(assignment, index);
     collaborators.add(personKey);
     const schedule = billingSchedule(assignment, event);
-    const assignmentBillableHours = clientChargeHours(
-      assignment,
-      event.startTime,
-      event.endTime,
-      event.minimumHoursSnapshot,
-    );
+    const assignmentBillableHours = clientBillingChargeHours(assignment, event);
     const clientRate = clientRateForAssignment(assignment, event);
     const assignmentBillableValue = assignmentBillableHours * clientRate;
     billableHours += assignmentBillableHours;
@@ -186,7 +180,7 @@ export function financeEventOperationalSummary(event = {}) {
         label: group.label,
         collaboratorCount: group.collaboratorKeys.size,
         assignmentCount: group.assignmentCount,
-        billableHours: Number(group.billableHours.toFixed(2)),
+        billableHours: summaryHours(group.billableHours),
         billableValue: roundMoney(group.billableValue),
         dayGroups: [...dayGroups].map(([workDate, dayEntries]) => ({ workDate, entries: dayEntries })),
       };
@@ -232,7 +226,7 @@ export function financeEventOperationalSummary(event = {}) {
       workDate: day.workDate,
       collaboratorCount: day.collaboratorKeys.size,
       assignmentCount: day.assignmentCount,
-      billableHours: Number(day.billableHours.toFixed(2)),
+      billableHours: summaryHours(day.billableHours),
       billableValue: roundMoney(day.billableValue),
       pricingComplete: day.pricingComplete,
       entries: day.entries.sort((left, right) => (
@@ -249,7 +243,7 @@ export function financeEventOperationalSummary(event = {}) {
     scheduleCount: groups.filter((group) => group.key !== 'unscheduled').length,
     collaboratorCount: collaborators.size,
     assignmentCount: assignments.length,
-    billableHours: Number(billableHours.toFixed(2)),
+    billableHours: summaryHours(billableHours),
     scheduleGroups: groups,
     days,
   };

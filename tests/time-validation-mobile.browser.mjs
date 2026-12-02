@@ -34,6 +34,12 @@ function fixtures() {
       assignment(201, { eventId: 20, checkIn: '15:00', checkOut: '22:00',
         clientCheckIn: '16:00', clientCheckOut: '21:00', validationStatus: 'pending' }),
     ]),
+    ...['minute', 'rounded'].map((mode, index) => {
+      const id = 30 + index * 10;
+      return event(id, `Ultima linha ${mode}`, [assignment(id * 10, {
+        eventId: id, checkIn: '17:10', checkOut: '21:56', clientCheckIn: null, clientCheckOut: null,
+      })], { clientHourBillingMode: mode, clientHourBillingEffectiveFrom: '2026-10-01' });
+    }),
   ];
 }
 
@@ -59,6 +65,9 @@ async function setup(width) {
       const assignment = data.flatMap((event) => event.assignments).find((row) => row.id === Number(path.split('/').at(-1)));
       assert.ok(assignment);
       Object.assign(assignment, payload);
+      if ([300, 400].includes(assignment.id) && payload.validationStatus === 'validated') {
+        data.find((event) => event.id === assignment.eventId).status = 'finalized';
+      }
       body = assignment;
     } else if (path === '/services') body = data;
     else if (path.startsWith('/collaborators')) body = data.flatMap((event) => event.assignments.map((row) => row.collaborator));
@@ -147,6 +156,46 @@ try {
       assert.equal(f.writes.at(-1).payload.validationStatus, 'validated');
       assert.equal(f.writes.at(-1).payload.validatedCheckIn, '15:00');
       assert.equal(f.writes.at(-1).payload.validatedCheckOut, '22:00');
+
+      for (const [id, mode] of [[30, 'minute'], [40, 'rounded']]) {
+        await page.goto(`${base}/time-validation?eventId=${id}`);
+        await rows.first().waitFor();
+        assert.equal(await rows.count(), 1);
+        let refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/services');
+        await rows.first().getByRole('button', { name: 'Aceitar', exact: true }).click();
+        await refreshed; await page.waitForTimeout(100);
+        assert.deepEqual(errors, [], 'Accepting the last Staff row must not crash the temporarily empty panel');
+        await page.getByRole('heading', { name: 'Conferência Operacional', exact: true }).waitFor();
+        assert.equal(f.writes.at(-1).payload.validationStatus, 'staff_accepted');
+        assert.equal(f.writes.at(-1).payload.staffPayableHours, 5);
+        assert.equal(f.writes.at(-1).payload.totalPay, 42.5);
+
+        await page.getByRole('tab', { name: /Aguardar Cliente/ }).click();
+        await page.locator('.validation-filters select').nth(1).selectOption(String(id));
+        const last = rows.first();
+        await last.getByRole('button', { name: 'Staff', exact: true }).click();
+        assert.match(await last.locator('.validation-client-cell').innerText(), mode === 'minute' ? /4h46/ : /5:00h/);
+        refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/services');
+        await last.getByRole('button', { name: 'Aceitar', exact: true }).click();
+        await refreshed; await page.waitForTimeout(100);
+        assert.deepEqual(errors, [], 'A refresh moving the validated event to history must not crash the panel');
+        await page.getByRole('heading', { name: 'Conferência Operacional', exact: true }).waitFor();
+        assert.equal(f.writes.at(-1).payload.validationStatus, 'validated');
+        assert.equal(f.writes.at(-1).payload.validatedCheckIn, '17:10');
+        assert.equal(f.writes.at(-1).payload.validatedCheckOut, '21:56');
+        assert.equal(f.writes.at(-1).payload.clientBillableHours, 5);
+        assert.equal(f.writes.at(-1).payload.totalPay, 42.5);
+        await page.getByRole('tab', { name: /Finalizados/ }).click();
+        await page.locator('.validation-history-item').filter({ hasText: `Ultima linha ${mode}` }).waitFor();
+        await page.screenshot({ path: `${output}/after-last-${mode}-${width}.png`, fullPage: true });
+      }
+
+      await page.goto(`${base}/time-validation`);
+      await page.getByLabel('Data inicial', { exact: true }).fill('2026-10-11');
+      await page.getByLabel('Data final', { exact: true }).fill('2026-10-11');
+      await page.getByRole('button', { name: 'Colaboradores', exact: true }).click();
+      await rows.first().waitFor();
+      assert.deepEqual(errors, [], 'Collaborator view has no selected event but must render duration summaries safely');
     }
     await f.context.close();
     console.log(`Validation cards, labels, overflow and ${width <= 760 ? 'mobile time pairs' : 'unchanged desktop stacks'} passed at ${width}px`);

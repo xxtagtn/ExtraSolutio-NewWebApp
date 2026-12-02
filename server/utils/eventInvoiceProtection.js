@@ -10,6 +10,8 @@ const EVENT_FINANCIAL_FIELDS = new Set([
   'endTime',
   'requiredRoles',
   'minimumHoursSnapshot',
+  'clientHourBillingMode',
+  'clientHourBillingEffectiveFrom',
   'travelExpenseEnabled',
   'travelExpenseAmount',
   'travelType',

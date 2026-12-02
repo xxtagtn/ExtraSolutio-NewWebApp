@@ -86,6 +86,8 @@ export function applyClientRulesToServiceForm(form, client, options = {}) {
     ...form,
     clientId: client?.id || '',
     minimumHoursSnapshot: toNumber(client?.minimumHours, 0) || 0,
+    clientHourBillingMode: client?.hourBillingMode || 'rounded',
+    clientHourBillingEffectiveFrom: String(client?.hourBillingEffectiveFrom || '').slice(0, 10),
     location: form?.useDefaultLocation ? (client?.address || '') : (form?.location || ''),
     onsiteContactName: inherited(form?.onsiteContactName, previousContact.onsiteContactName) ? contact.onsiteContactName : form.onsiteContactName,
     onsiteContactPhone: inherited(form?.onsiteContactPhone, previousContact.onsiteContactPhone) ? contact.onsiteContactPhone : form.onsiteContactPhone,

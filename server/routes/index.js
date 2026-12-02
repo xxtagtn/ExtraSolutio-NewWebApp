@@ -47,6 +47,8 @@ import {
   assignmentConflictNeedsCheck,
 } from '../utils/assignmentConflict.js';
 import { serviceListInclude } from '../utils/listPayloads.js';
+import { clientHourBillingSnapshot } from '../utils/clientHourBillingConfig.js';
+import { updateClientWithHourBilling } from '../services/clientHourBilling.js';
 import { withCurrentStaffVatCost } from '../utils/eventTotals.js';
 import {
   appendEventRateHistory,
@@ -355,7 +357,7 @@ async function normalizeServiceCreate(input) {
   assertStaffTravelConfiguration({}, data, []);
   const client = data.clientId ? await prisma.client.findUnique({
     where: { id: data.clientId },
-    select: { minimumHours: true, roleRates: true },
+    select: { minimumHours: true, roleRates: true, hourBillingMode: true, hourBillingEffectiveFrom: true },
   }) : null;
   const requiredRoles = snapshotEventRoleRates(data.requiredRoles, client?.roleRates);
   const workLocations = data.workLocationsEnabled
@@ -369,6 +371,7 @@ async function normalizeServiceCreate(input) {
     clientPaymentRecord: JSON.stringify({ ...paymentRecord, financeWorkflowVersion: 2,
       ...(/\[BUDGET_REF:[^\]]+\]/i.test(String(data.notes || '')) ? { budgetAdjudicatedAt: new Date().toISOString(), budgetForecastTotal: Number(data.totalRevenue || 0) } : {}) }),
     minimumHoursSnapshot: minimumHoursForEventUpdate(null, client?.minimumHours),
+    ...clientHourBillingSnapshot(data, client),
     ...(data.requiredRoles !== undefined ? {
       requiredRoles: JSON.stringify(requiredRoles),
       rateHistory: initialEventRateHistory(requiredRoles),
@@ -390,7 +393,7 @@ async function normalizeServiceUpdate(input, existing) {
   const clientId = data.clientId !== undefined ? data.clientId : existing?.clientId;
   const client = clientId ? await prisma.client.findUnique({
     where: { id: clientId },
-    select: { minimumHours: true, roleRates: true },
+    select: { minimumHours: true, roleRates: true, hourBillingMode: true, hourBillingEffectiveFrom: true },
   }) : null;
   const clientChanged = Number(existing?.clientId || 0) !== Number(clientId || 0);
   const requiredRoles = data.requiredRoles === undefined
@@ -401,6 +404,7 @@ async function normalizeServiceUpdate(input, existing) {
   return {
     ...data,
     minimumHoursSnapshot: minimumHoursForEventUpdate({ ...existing, ...data }, client?.minimumHours),
+    ...clientHourBillingSnapshot(data, client, existing),
     ...(requiredRoles !== undefined ? {
       requiredRoles: JSON.stringify(requiredRoles),
       rateHistory: appendEventRateHistory(existing?.rateHistory, existing?.requiredRoles, requiredRoles),
@@ -645,6 +649,8 @@ apiRouter.use('/clients', createCrudRouter(prisma.client, [
   'paymentTerm',
   'paymentTermDays',
   'minimumHours',
+  'hourBillingMode',
+  'hourBillingEffectiveFrom',
   'roleRates',
   'roleRatesUpdatedAt',
   'defaultUniform',
@@ -664,6 +670,7 @@ apiRouter.use('/clients', createCrudRouter(prisma.client, [
   normalizeCreate: normalizeClient,
   normalizeUpdate: normalizeClient,
   loadExistingForUpdate: true,
+  performUpdate: (options) => updateClientWithHourBilling(prisma, options),
   afterUpdate: async ({ id, row, existing }) => {
     if (!shouldPropagateMinimumHours(existing, row)) return;
     const events = await prisma.event.findMany({

@@ -5,6 +5,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import Badge from '../components/UI/Badge.jsx';
 import Card from '../components/UI/Card.jsx';
 import ExternalCostsEditor from '../components/Finance/ExternalCostsEditor.jsx';
+import { CLIENT_HOUR_BILLING_OPTIONS, clientBillingChargeHours, clientBillingRealHours, clientBillingDuration, clientBillingClockHours } from '../utils/clientHourBilling.js';
+import HourBillingDateConfirmation from '../components/Finance/HourBillingDateConfirmation.jsx';
+import { hourBillingChangeNeedsConfirmation } from '../utils/hourBillingDateConfirmation.js';
 import StaffVatControl from '../components/Finance/StaffVatControl.jsx';
 import { calculateEventSalesTax } from '../utils/eventSalesTax.js';
 import { CLIENT_PAYMENT_FIELDS, clientPaymentFieldsUnchanged } from '../utils/clientPayment.js';
@@ -41,6 +44,7 @@ import {
 } from '../utils/eventFinancialRules.js';
 import { externalCostsTotals, normalizeExternalCosts } from '../utils/externalCosts.js';
 import { date, durationHours } from '../utils/formatters.js';
+import { activeEventDayKeys } from '../utils/eventCancelledDays.js';
 import {
   buildPrepaymentSummary,
   shouldBlockPrepaidStaffAllocation,
@@ -64,8 +68,8 @@ import {
 import {
   assignmentStaffCost,
   assignmentStaffRate,
-  clientChargeHours,
-  clientRealHours,
+  clientChargeHours as legacyClientChargeHours,
+  clientRealHours as legacyClientRealHours,
   collaboratorHourlyRate,
   decimalValue,
   roundedBillableHours,
@@ -223,6 +227,8 @@ function emptyForm() {
     realHours: 0,
     billableHours: 0,
     minimumHoursSnapshot: 0,
+    clientHourBillingMode: 'rounded',
+    clientHourBillingEffectiveFrom: '',
     requiredRoles: [],
     rateHistory: null,
     assignments: [],
@@ -499,6 +505,8 @@ function toForm(row) {
     realHours: Number(row.realHours || 0),
     billableHours: Number(row.billableHours || 0),
     minimumHoursSnapshot: Number(row.minimumHoursSnapshot || 0),
+    clientHourBillingMode: row.clientHourBillingMode || 'rounded',
+    clientHourBillingEffectiveFrom: String(row.clientHourBillingEffectiveFrom || '').slice(0, 10),
     requiredRoles: parsedRequiredRoles.map((item) => ({
       ...item,
       agreedRate: formatMoneyInline(item.agreedRate),
@@ -513,12 +521,18 @@ function getRoleForecast(requiredRoles, {
   endTime = '',
   minimumHours = 0,
   continuousDays = 1,
+  billingEvent = {},
 } = {}) {
   return requiredRoles.reduce((sum, item) => {
     const qty = Number(item.qty || 0);
     const rate = parseMoney(item.agreedRate) || 0;
+    if (billingEvent.clientHourBillingMode === 'minute' && billingEvent.isContinuous && !item.day) {
+      return sum + qty * rate * activeEventDayKeys(billingEvent).reduce((total, day) => total + Math.max(
+        clientBillingClockHours(item.start || startTime, item.end || endTime, billingEvent, { day }), Number(minimumHours || 0),
+      ), 0);
+    }
     const hours = Math.max(
-      roundedBillableHours(item.start || startTime, item.end || endTime),
+      clientBillingClockHours(item.start || startTime, item.end || endTime, billingEvent, item),
       Number(minimumHours || 0),
     );
     const dayMultiplier = item.day ? 1 : Math.max(1, Number(continuousDays || 1));
@@ -557,6 +571,7 @@ export default function Services() {
   const [form, setForm] = useState(emptyForm());
   const [formBaseline, setFormBaseline] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [confirmBillingDate, setConfirmBillingDate] = useState(null);
   const [removing, setRemoving] = useState(false);
   const [formError, setFormError] = useState('');
   const [openedFromQuery, setOpenedFromQuery] = useState(false);
@@ -681,15 +696,17 @@ export default function Services() {
   );
   const expectedDailyHours = roundedBillableHours(form.startTime, form.endTime);
   const minimumHoursSnapshot = Number(form.minimumHoursSnapshot || 0);
+  const billingConfigurationLocked = Boolean(editing && (editing.billingStatus === 'invoiced' || editing.status === 'invoiced'
+    || readClientPaymentRecord(editing.clientPaymentRecord)?.legacyInvoiced || editing.invoices?.some(invoiceIsIssued)));
   const travelExpenseAmount = calculateTravelAmount(form);
 
   const formAssignmentClientRealHours = useCallback((assignment) => {
-    return clientRealHours(assignment);
-  }, []);
+    return clientBillingRealHours(assignment, form);
+  }, [form]);
 
   const formAssignmentClientHours = useCallback((assignment) => {
-    return clientChargeHours(assignment, form.startTime, form.endTime, minimumHoursSnapshot);
-  }, [form.endTime, form.startTime, minimumHoursSnapshot]);
+    return clientBillingChargeHours(assignment, form);
+  }, [form]);
 
   const formAssignmentPlannedHours = useCallback((assignment) => {
     return roundedBillableHours(assignment.plannedCheckIn || form.startTime, assignment.plannedCheckOut || form.endTime);
@@ -711,6 +728,7 @@ export default function Services() {
       endTime: form.endTime,
       minimumHours: minimumHoursSnapshot,
       continuousDays: form.isContinuous ? eventDays : 1,
+      billingEvent: form,
     });
     const externalTotals = externalCostsTotals(form.externalCosts);
     const assignments = (form.assignments || []).filter((assignment) => assignment.role && assignment.collaboratorId);
@@ -814,7 +832,7 @@ export default function Services() {
       realHours: Number(realHours.toFixed(2)),
       billableHours: Number(billableHours.toFixed(2)),
     };
-  }, [form.requiredRoles, form.rateHistory, form.assignments, form.externalCosts, form.isContinuous, form.date, form.endDate, form.startTime, form.endTime, eventDays, minimumHoursSnapshot, travelExpenseAmount, formAssignmentClientHours, formAssignmentClientRealHours, formAssignmentStaffHours, collaboratorsById, selectedClient, form.totalRevenue, form.taxAmount, form.vatRateSnapshot, form.staffVatRateSnapshot, form._financialConfigurationChanged, form.travelCars, form.staffTravel, form.split5050, form.status]);
+  }, [form, eventDays, minimumHoursSnapshot, travelExpenseAmount, formAssignmentClientHours, formAssignmentClientRealHours, formAssignmentStaffHours, collaboratorsById, selectedClient]);
   const prepaymentSummary = buildPrepaymentSummary({
     total: financials.totalRevenue || financials.expectedRevenue || 0,
     serviceDate: form.date,
@@ -1062,6 +1080,7 @@ export default function Services() {
   function closeForm(force = false) {
     if (!force && !confirmDiscardChanges(formHasChanges(formBaseline, form))) return;
     setFormOpen(false);
+    setConfirmBillingDate(null);
     setEditing(null);
     setDuplicateSource(null);
     setCopyTeam(false);
@@ -1387,8 +1406,8 @@ export default function Services() {
     updateAssignmentAdvances(index, current.filter((advance) => String(advance.id) !== String(advanceId)));
   }
 
-  async function submit(event, form) {
-    event.preventDefault();
+  async function submit(event, form, confirmed = false) {
+    event?.preventDefault();
     if (duplicateSource && (!form.name.trim() || !form.date || (form.isContinuous && !form.endDate))) {
       setFormError('Preenche o nome e as datas do novo evento/serviço.');
       setActiveTab('summary');
@@ -1441,6 +1460,13 @@ export default function Services() {
         return;
       }
     }
+    if (!confirmed && editing && !duplicateSource
+      && hourBillingChangeNeedsConfirmation({
+        mode: editing.clientHourBillingMode, effectiveFrom: editing.clientHourBillingEffectiveFrom,
+      }, { mode: form.clientHourBillingMode, effectiveFrom: form.clientHourBillingEffectiveFrom })) {
+      setConfirmBillingDate(form);
+      return;
+    }
     setSaving(true);
     setFormError('');
     try {
@@ -1472,6 +1498,8 @@ export default function Services() {
         realHours: financials.realHours,
         billableHours: financials.billableHours,
         minimumHoursSnapshot,
+        clientHourBillingMode: form.clientHourBillingMode,
+        clientHourBillingEffectiveFrom: form.clientHourBillingEffectiveFrom || null,
         totalRevenue: financials.totalRevenue,
         totalCost: financials.totalCost,
         vatRateSnapshot: Number(form.vatRateSnapshot || 0),
@@ -1529,8 +1557,8 @@ export default function Services() {
           (item.clientCheckIn && item.clientCheckOut)
           || (item.validatedCheckIn && item.validatedCheckOut),
         );
-        const clientReal = hasManualClientTimes ? formAssignmentClientRealHours(item) : 0;
-        const clientHours = hasManualClientTimes ? formAssignmentClientHours(item) : 0;
+        const clientReal = hasManualClientTimes ? legacyClientRealHours(item) : 0;
+        const clientHours = hasManualClientTimes ? legacyClientChargeHours(item, form.startTime, form.endTime, minimumHoursSnapshot) : 0;
         const payableStaffHours = hasManualStaffTimes ? staffHours : 0;
         const clientRoleRate = clientRateForAssignment(item, {
           requiredRoles: form.requiredRoles,
@@ -1868,8 +1896,11 @@ export default function Services() {
       </Card>
 
       {formOpen ? (
-        <Modal title={editing ? form.name || 'Editar Evento/Serviço' : duplicateSource ? `Novo evento a partir de ${duplicateSource.name}` : 'Novo Evento/Serviço'} onClose={() => closeForm()} size="wide">
-          <form className="resource-form" onSubmit={(event) => submit(event, duplicateSource ? synchronizeDuplicatedServiceDays(form) : form)}>
+        <Modal title={confirmBillingDate ? 'Confirmar alteração do cálculo' : editing ? form.name || 'Editar Evento/Serviço' : duplicateSource ? `Novo evento a partir de ${duplicateSource.name}` : 'Novo Evento/Serviço'} onClose={() => confirmBillingDate ? setConfirmBillingDate(null) : closeForm()} size={confirmBillingDate ? 'default' : 'wide'}>
+          {confirmBillingDate ? <HourBillingDateConfirmation onCancel={() => setConfirmBillingDate(null)} onConfirm={() => {
+            setConfirmBillingDate(null);
+            submit(null, confirmBillingDate, true);
+          }} /> : <form className="resource-form" onSubmit={(event) => submit(event, duplicateSource ? synchronizeDuplicatedServiceDays(form) : form)}>
             {duplicateSource ? (
               <label className="service-duplicate-team">
                 <input type="checkbox" checked={copyTeam} disabled={prepaidPaymentBlocked && !copyTeam} onChange={(event) => toggleDuplicateTeam(event.target.checked)} />
@@ -2620,13 +2651,28 @@ export default function Services() {
               <div className="service-tab-panel">
                 <section className="service-form-section">
                   <h3>Financeiro</h3>
+                  <div className="form-grid client-hour-billing-fields">
+                    <label>Cálculo das horas a faturar
+                      <select aria-label="Cálculo das horas a faturar" disabled={billingConfigurationLocked} value={form.clientHourBillingMode} onChange={(event) => setForm((current) => ({ ...current,
+                        clientHourBillingMode: event.target.value,
+                        clientHourBillingEffectiveFrom: current.clientHourBillingEffectiveFrom || (event.target.value === 'minute' ? current.date : ''),
+                        _financialConfigurationChanged: true,
+                      }))}>
+                        {CLIENT_HOUR_BILLING_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                      </select>
+                    </label>
+                    <label>Aplicar aos serviços a partir de
+                      <input type="date" required={form.clientHourBillingMode === 'minute'} disabled={billingConfigurationLocked} value={form.clientHourBillingEffectiveFrom} onChange={(event) => setForm((current) => ({ ...current,
+                        clientHourBillingEffectiveFrom: event.target.value, _financialConfigurationChanged: true,
+                      }))} />
+                    </label>
+                  </div>
                   <StaffVatControl event={form}
-                    disabled={Boolean(editing && (editing.billingStatus === 'invoiced' || editing.status === 'invoiced'
-                      || readClientPaymentRecord(editing.clientPaymentRecord)?.legacyInvoiced || editing.invoices?.some(invoiceIsIssued)))}
+                    disabled={billingConfigurationLocked}
                     onChange={(staffVatRateSnapshot) => setForm((current) => ({ ...current, staffVatRateSnapshot, _financialConfigurationChanged: true }))} />
                   <div className="service-finance-grid">
-                    <div><span>Horas Reais</span><strong>{durationHours(financials.realHours)}</strong></div>
-                    <div><span>Horas Faturáveis</span><strong>{durationHours(financials.billableHours)}</strong></div>
+                    <div><span>Horas Reais</span><strong>{clientBillingDuration(financials.realHours, form)}</strong></div>
+                    <div><span>Horas Faturáveis</span><strong>{clientBillingDuration(financials.billableHours, form)}</strong></div>
                     <div><span>Staff</span><strong>{euro(financials.staffWorkCost)}</strong></div>
                     <div><span>Deslocação interna</span><strong>{euro(financials.travelCost)}</strong></div>
                     <div><span>Custo Real Parceiros</span><strong>{euro(financials.externalCostAmount)}</strong></div>
@@ -2677,7 +2723,7 @@ export default function Services() {
               ) : null}
               <button className="command-button" type="submit" disabled={saving || removing}>{saving ? 'A guardar...' : duplicateSource ? 'Guardar novo evento' : 'Guardar'}</button>
             </footer>
-          </form>
+          </form>}
         </Modal>
       ) : null}
     </div>

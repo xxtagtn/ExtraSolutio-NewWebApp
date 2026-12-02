@@ -229,6 +229,8 @@ model Client {
   paymentTerm   String    @default("days_30") @db.VarChar(40)
   paymentTermDays Int?
   minimumHours  Decimal   @default(0) @db.Decimal(8, 2)
+  hourBillingMode String @default("rounded") @db.VarChar(20)
+  hourBillingEffectiveFrom DateTime? @db.DateTime(3)
   roleRates     String?   @db.LongText
   roleRatesUpdatedAt DateTime? @db.DateTime(3)
   defaultUniform String? @db.VarChar(80)
@@ -335,6 +337,8 @@ model Event {
   realHours       Decimal        @default(0) @db.Decimal(8, 2)
   billableHours   Decimal        @default(0) @db.Decimal(8, 2)
   minimumHoursSnapshot Decimal   @default(0) @db.Decimal(8, 2)
+  clientHourBillingMode String @default("rounded") @db.VarChar(20)
+  clientHourBillingEffectiveFrom DateTime? @db.DateTime(3)
   guestsCount  Int?
   requiredRoles String?          @db.LongText
   rateHistory  String?           @db.LongText

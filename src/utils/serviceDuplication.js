@@ -7,6 +7,7 @@ const planningFields = [
   'travelExpenseEnabled', 'travelExpenseAmount', 'travelType', 'travelPeople',
   'km', 'kmRate', 'durationHours', 'travelStaffHourlyRate', 'split5050',
   'travelManualAmount', 'workLocationsEnabled', 'vatRateSnapshot', 'staffVatRateSnapshot',
+  'clientHourBillingMode', 'clientHourBillingEffectiveFrom',
 ];
 
 export function emptyAssignmentForRole(role, assignmentDate = '') {

@@ -91,8 +91,8 @@ export default function ExternalCostsEditor({
                 <small>IVA: {money.format(calculated.taxAmount || 0)}</small>
                 {showGrossTotal ? <small>Total com IVA: {money.format(calculated.grossAmount || 0)}</small> : null}
               </div>
-              <label className="span-2">Descrição
-                <input value={item.description || ''} onChange={(event) => updateCost(index, { description: event.target.value })} />
+              <label className="external-cost-description">Descrição
+                <textarea rows={4} value={item.description || ''} onChange={(event) => updateCost(index, { description: event.target.value })} />
               </label>
             </div>
           </div>

@@ -39,11 +39,12 @@ import {
   validationPersistenceFields,
 } from '../utils/hourValidationStatus.js';
 import {
-  clientChargeHours,
-  clientRealHours,
+  clientChargeHours as legacyClientChargeHours,
+  clientRealHours as legacyClientRealHours,
   roundedBillableHours,
   staffWorkedHours,
 } from '../utils/serviceFinance.js';
+import { clientBillingChargeHours, clientBillingClockHours, clientBillingDuration } from '../utils/clientHourBilling.js';
 import { SERVICE_STATUS } from '../utils/serviceStatus.js';
 import { isBillableEventAssignment } from '../utils/eventFinancialRules.js';
 import { assignmentEventDay, isEventDayCancelled } from '../utils/eventCancelledDays.js';
@@ -163,16 +164,7 @@ function fileSafeName(value) {
 }
 
 function clientHoursFor(assignment, event) {
-  return clientChargeHours(
-    assignment,
-    event.startTime,
-    event.endTime,
-    event.minimumHoursSnapshot,
-  );
-}
-
-function clientRealHoursFor(assignment) {
-  return clientRealHours(assignment);
+  return clientBillingChargeHours(assignment, event);
 }
 
 function timePairLabel(start, end) {
@@ -187,8 +179,8 @@ function staffColumnHours(assignment) {
   return roundedBillableHours(assignment.checkIn, assignment.checkOut);
 }
 
-function clientColumnHours(assignment) {
-  return roundedBillableHours(assignment.clientCheckIn, assignment.clientCheckOut);
+function clientColumnHours(assignment, event) {
+  return clientBillingClockHours(assignment.clientCheckIn, assignment.clientCheckOut, event, assignment);
 }
 
 function rowAssessment(assignment) {
@@ -379,7 +371,7 @@ function ValidationDifferenceBadge({ row }) {
   const entryDelta = clockDeltaMinutes(row.assignment.checkIn, row.assignment.clientCheckIn);
   const exitDelta = clockDeltaMinutes(row.assignment.checkOut, row.assignment.clientCheckOut);
   const staffHours = staffColumnHours(row.assignment);
-  const clientHours = clientColumnHours(row.assignment);
+  const clientHours = clientColumnHours(row.assignment, row.event);
   const totalImpactMinutes = Math.round((clientHours - staffHours) * 60);
   const note = String(row.assignment.validationNotes || '').trim();
   const badgeLabel = presentation.type === 'status'
@@ -448,7 +440,7 @@ function ValidationDifferenceBadge({ row }) {
                 <div><dt>Entrada</dt><dd>{minuteDeltaLabel(entryDelta)}</dd></div>
                 <div><dt>Saída</dt><dd>{minuteDeltaLabel(exitDelta)}</dd></div>
                 <div><dt>Horas Staff</dt><dd>{durationHours(staffHours)}</dd></div>
-                <div><dt>Horas Cliente</dt><dd>{durationHours(clientHours)}</dd></div>
+                <div><dt>Horas Cliente</dt><dd>{clientBillingDuration(clientHours, row.event)}</dd></div>
               </dl>
               <div className="validation-difference-tooltip__total">
                 <span>Impacto total</span>
@@ -1019,7 +1011,7 @@ export default function TimeValidation() {
   }, [rows, selectedDaySummary, selectedEventSummary, viewMode]);
   const selectedPanelSummary = selectedDaySummary || selectedEventSummary;
   const selectedPanelStaffHours = rowsDuration(selectedPanelRows, (row) => staffColumnHours(row.assignment));
-  const selectedPanelClientHours = rowsDuration(selectedPanelRows, (row) => clientColumnHours(row.assignment));
+  const selectedPanelClientHours = rowsDuration(selectedPanelRows, (row) => clientColumnHours(row.assignment, row.event));
   const selectedPanelPlannedHours = rowsDuration(selectedPanelRows, (row) => staffHoursFor({
     ...row.assignment,
     checkIn: row.plannedCheckIn,
@@ -1354,8 +1346,9 @@ export default function TimeValidation() {
       validationStatusFor(row.event, merged),
     );
     const currentSources = { ...merged, ...persistence, clientRealHours: 0, clientBillableHours: 0 };
-    const realClientHours = clientRealHoursFor(currentSources);
-    const clientHours = clientHoursFor(currentSources, row.event);
+    // Staff payments still consume these legacy numeric caches. Client revenue uses clocks separately.
+    const realClientHours = legacyClientRealHours(currentSources);
+    const clientHours = legacyClientChargeHours(currentSources, row.event.startTime, row.event.endTime, row.event.minimumHoursSnapshot);
 
     return {
       eventId: merged.eventId,
@@ -1885,7 +1878,7 @@ export default function TimeValidation() {
                     <div className="validation-kpi validation-kpi--info">
                       <span>Total horas previsto</span>
                       <strong>{durationHours(selectedPanelPlannedHours)}</strong>
-                      <small>{durationHours(selectedPanelStaffHours)} Staff · {durationHours(selectedPanelClientHours)} Cliente</small>
+                      <small>{durationHours(selectedPanelStaffHours)} Staff · {clientBillingDuration(selectedPanelClientHours, selectedPanelEvent)} Cliente</small>
                     </div>
                   </div>
 
@@ -2097,7 +2090,7 @@ export default function TimeValidation() {
                                       onChange={(value) => updateDraft(row, { clientCheckOut: value })}
                                     />
                                   </label>
-                                  <small className="validation-time-total">Total: {durationHours(clientColumnHours(row.assignment))}</small>
+                                <small className="validation-time-total">Total: {clientBillingDuration(clientColumnHours(row.assignment, row.event), row.event)}</small>
                                   <button className="validation-copy-button" type="button" onClick={() => copyStaffToClient(row)}>
                                     <Copy size={12} />
                                     Staff
@@ -2148,7 +2141,7 @@ export default function TimeValidation() {
                     <span>{rows.length} linha(s)</span>
                     <span>Total previsto: <strong>{durationHours(selectedPanelPlannedHours)}</strong></span>
                     <span>Total Staff: <strong>{durationHours(selectedPanelStaffHours)}</strong></span>
-                    <span>Total Cliente: <strong>{durationHours(selectedPanelClientHours)}</strong></span>
+                    <span>Total Cliente: <strong>{clientBillingDuration(selectedPanelClientHours, selectedPanelEvent)}</strong></span>
                   </div>
               </>
             ) : null}
@@ -2240,7 +2233,7 @@ export default function TimeValidation() {
                               <td>
                                 <div className="validation-history-cell-content">
                                   <strong>{timePairLabel(row.assignment.clientCheckIn, row.assignment.clientCheckOut)}</strong>
-                                  <small>{durationHours(clientColumnHours(row.assignment))}</small>
+                                  <small>{clientBillingDuration(clientColumnHours(row.assignment, row.event), row.event)}</small>
                                 </div>
                               </td>
                               <td className="validation-difference-cell">

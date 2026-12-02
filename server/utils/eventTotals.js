@@ -1,4 +1,5 @@
 import { externalCostsTotals } from '../../src/utils/externalCosts.js';
+import { clientBillingChargeHours, clientBillingClockHours, clientBillingRealHours } from '../../src/utils/clientHourBilling.js';
 import { roundMoney, sumMoney } from '../../shared/money.js';
 import { calculateEventSalesTax } from '../../src/utils/eventSalesTax.js';
 import {
@@ -9,10 +10,7 @@ import {
   eventDayKey,
 } from '../../src/utils/eventCancelledDays.js';
 import {
-  clientChargeHours,
-  clientRealHours,
   decimalValue,
-  roundedBillableHours,
   staffPaymentHours,
 } from '../../src/utils/serviceFinance.js';
 import {
@@ -123,12 +121,7 @@ export function calculateEventTotals(event = {}, assignments = event.assignments
   let staffPricingComplete = true;
 
   for (const assignment of billableAssignments) {
-    const clientHours = clientChargeHours(
-      assignment,
-      event.startTime,
-      event.endTime,
-      event.minimumHoursSnapshot,
-    );
+    const clientHours = clientBillingChargeHours(assignment, event);
     const staffHours = staffPaymentHours(assignment, event.startTime, event.endTime);
     const clientRate = clientRateForAssignment(assignment, event);
     const staffRate = numberValue(assignment.hourlyRate);
@@ -142,15 +135,16 @@ export function calculateEventTotals(event = {}, assignments = event.assignments
       Boolean(assignment.collaborator?.includeVat),
       assignment.paymentAdjustment,
     ) + staffCarAdvancesTotal(assignment.advancePayments);
-    realHours += clientRealHours(assignment);
+    realHours += clientBillingRealHours(assignment, event);
     billableHours += clientHours;
   }
 
   for (const requirement of vacancies) {
     const plannedHours = Math.max(
-      roundedBillableHours(
+      clientBillingClockHours(
         requirement.start || event.startTime,
         requirement.end || event.endTime,
+        event, { day: requirement.day },
       ),
       numberValue(event.minimumHoursSnapshot),
     );

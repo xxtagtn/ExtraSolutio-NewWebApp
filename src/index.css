@@ -3369,6 +3369,7 @@ th {
 
 .budget-category-grid input,
 .budget-category-grid select,
+.budget-category-grid textarea,
 .budget-generated-text textarea {
   width: 100%;
   min-height: 40px;
@@ -4378,6 +4379,10 @@ th {
   gap: 10px;
 }
 
+.client-hour-billing-fields {
+  margin-bottom: 16px;
+}
+
 .service-finance-grid > div {
   display: grid;
   gap: 5px;
@@ -4405,6 +4410,17 @@ th {
 .external-costs-editor {
   display: grid;
   gap: 12px;
+}
+
+.external-costs-editor .external-cost-description {
+  grid-column: 1 / -1;
+}
+
+.external-costs-editor .external-cost-description textarea {
+  min-height: 100px;
+  padding: 10px 11px;
+  resize: vertical;
+  overflow-wrap: anywhere;
 }
 
 .service-external-costs__header {
@@ -16674,6 +16690,7 @@ body:has(.toast-stack .toast) .back-to-top:not(.back-to-top--raised) {
 .collab-main textarea,
 .budget-category-grid input,
 .budget-category-grid select,
+.budget-category-grid textarea,
 .budget-generated-text textarea,
 .finance-month-control input,
 .finance-month-control select,

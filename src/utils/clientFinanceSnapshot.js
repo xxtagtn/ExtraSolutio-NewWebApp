@@ -5,7 +5,7 @@ import { clientPaymentTax, clientPaymentTotal } from './clientPaymentTotal.js';
 import { readClientPaymentRecord } from './clientPaymentRecord.js';
 import { activeEventDayKeys, activeEventAssignments, assignmentEventDay } from './eventCancelledDays.js';
 import { billableEventAssignments, clientRateForAssignment } from './eventFinancialRules.js';
-import { clientChargeHours } from './serviceFinance.js';
+import { clientBillingChargeHours } from './clientHourBilling.js';
 import { eventStaffVatRate } from './eventSalesTax.js';
 import { isFinanceReadyEvent } from './financeReadiness.js';
 import { isExternalOnlyService, externalServiceCanArchive } from './externalServiceWorkflow.js';
@@ -49,7 +49,7 @@ export function buildClientFinanceSnapshot(event = {}, { now = new Date() } = {}
   for (const assignment of billableEventAssignments(activeEventAssignments(event, event.assignments || []))) {
     const group = periods.find((period) => period.days.includes(assignmentEventDay(assignment, event)));
     if (!group) continue;
-    group.staffBase += clientChargeHours(assignment, event.startTime, event.endTime, event.minimumHoursSnapshot) * clientRateForAssignment(assignment, event);
+    group.staffBase += clientBillingChargeHours(assignment, event) * clientRateForAssignment(assignment, event);
   }
   let accumulatedStaffBase = 0, accumulatedStaffTax = 0;
   for (const period of periods) {
