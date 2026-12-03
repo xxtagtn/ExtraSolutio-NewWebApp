@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recordedIntervalLabel, qrSummaryText, qrSummaryDate, qrPlannedSchedule } from './qrConsultationSummary.js';
+import { recordedIntervalLabel, qrSummaryText, qrSummaryDate, qrPlannedSchedule, qrPlannedScheduleLine } from './qrConsultationSummary.js';
 
 test('consultation displays raw clock intervals without changing payment rounding', () => {
   assert.equal(recordedIntervalLabel('08:02', '16:05'), '8:03h');
@@ -56,9 +56,12 @@ test('planned schedules use existing schedule fields and never actual or validat
   assert.equal(qrPlannedSchedule({ plannedCheckIn: '07:00', plannedCheckOut: '15:00' }), '07:00 → 15:00');
   assert.equal(qrPlannedSchedule({ startTime: '16:00', endTime: '20:00' }), '16:00 → 20:00');
   assert.equal(qrPlannedSchedule({ plannedCheckIn: '08:00', startTime: '09:00', endTime: '16:00' }), '08:00 → 16:00');
-  assert.equal(qrPlannedSchedule({ checkIn: '08:02', checkOut: '16:05', validatedCheckIn: '08:00', validatedCheckOut: '16:00' }), '--:-- → --:--');
+  assert.equal(qrPlannedSchedule({ checkIn: '08:02', checkOut: '16:05', validatedCheckIn: '08:00', validatedCheckOut: '16:00' }), 'A definir');
   assert.equal(qrPlannedSchedule({ startTime: '22:00', endTime: '02:00' }), '22:00 → 02:00');
-  assert.equal(qrPlannedSchedule({ plannedCheckIn: '', plannedCheckOut: '', startTime: '08:02', endTime: '16:05' }), '--:-- → --:--');
+  assert.equal(qrPlannedSchedule({ plannedCheckIn: '', plannedCheckOut: '', startTime: '08:02', endTime: '16:05' }), 'A definir');
+  assert.equal(qrPlannedSchedule({ plannedCheckIn: '11:00', plannedCheckOut: '' }), '11:00 → --:--');
+  assert.equal(qrPlannedScheduleLine({}), 'Horário: A definir');
+  assert.equal(qrPlannedScheduleLine({ plannedCheckIn: '11:00', plannedCheckOut: '16:00' }), 'Horário previsto: 11:00 → 16:00');
 });
 
 test('worked hours use the requested label without changing the clock difference', () => {

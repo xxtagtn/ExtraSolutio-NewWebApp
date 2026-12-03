@@ -9,6 +9,14 @@ import {
   removeEditableTeamRow,
 } from '../../src/utils/serviceDetail.js';
 
+test('explicitly removed event and assignment forecasts persist as null, while omitted fields remain untouched', () => {
+  assert.deepEqual(normalizeEvent({ startTime: '', endTime: '' }), { startTime: null, endTime: null });
+  assert.deepEqual(normalizeEvent({ startTime: null }), { startTime: null });
+  assert.deepEqual(normalizeEvent({}), {});
+  assert.deepEqual(normalizeAssignment({ plannedCheckIn: '', plannedCheckOut: '' }), { plannedCheckIn: null, plannedCheckOut: null });
+  assert.equal(Object.hasOwn(normalizeAssignment({}), 'plannedCheckIn'), false);
+});
+
 for (const scenario of [
   { name: 'last saved vacancy', savedDraft: true },
   { name: 'only row on the selected day', savedDraft: true, emptyDay: true },

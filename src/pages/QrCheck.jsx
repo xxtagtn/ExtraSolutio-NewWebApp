@@ -7,7 +7,8 @@ import MonthlyQrServices from '../components/Communication/MonthlyQrServices.jsx
 import QrLocationLink from '../components/Communication/QrLocationLink.jsx';
 import QrLinkHeader from '../components/Communication/QrLinkHeader.jsx';
 import QrUniform from '../components/Communication/QrUniform.jsx';
-import { qrSummaryDate } from '../utils/qrConsultationSummary.js';
+import QrPlannedSchedule from '../components/Communication/QrPlannedSchedule.jsx';
+import { qrPlannedScheduleLine, qrSummaryDate } from '../utils/qrConsultationSummary.js';
 import { resolveSeasonalTheme } from '../utils/seasonalTheme.js';
 import SeasonalArtwork from '../components/Appearance/SeasonalArtwork.jsx';
 import '../components/Appearance/SeasonalAppearance.css';
@@ -177,7 +178,7 @@ function QrCheckPage({ token, daily, monthly, permanent }) {
             <p>{qrSummaryDate(checkoutReceipt.assignmentDate)}{checkoutReceipt.role && ` · ${checkoutReceipt.role}`}</p>
             {checkoutReceipt.clientName && <p>{checkoutReceipt.clientName}</p>}
             {checkoutReceipt.location && <p>{checkoutReceipt.location}</p>}
-            <p className="qr-check-checkout-planned">Horário previsto: {checkoutReceipt.plannedCheckIn || '--:--'} → {checkoutReceipt.plannedCheckOut || '--:--'}</p>
+            <p className="qr-check-checkout-planned">{qrPlannedScheduleLine(checkoutReceipt)}</p>
             <dl className="qr-check-checkout-times">
               <div><dt>Entrada registada</dt><dd>{checkoutReceipt.checkIn}</dd></div>
               <div><dt>Saída registada</dt><dd>{checkoutReceipt.checkOut}</dd></div>
@@ -229,10 +230,7 @@ function QrCheckPage({ token, daily, monthly, permanent }) {
                 <dt>Função</dt>
                 <dd>{payload.role || '-'}</dd>
               </div>
-              <div>
-                <dt>Previsto</dt>
-                <dd>{[payload.plannedCheckIn, payload.plannedCheckOut].filter(Boolean).join(' → ') || '-'}</dd>
-              </div>
+              <QrPlannedSchedule service={payload} label="Previsto" />
               <div>
                 <dt>Entrada</dt>
                 <dd>{payload.checkIn || 'Por registar'}</dd>

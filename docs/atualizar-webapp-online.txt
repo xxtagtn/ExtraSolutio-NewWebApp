@@ -1,0 +1,74 @@
+# ATUALIZACAO DA WEBAPP ONLINE - EXTRASOLUTIO
+# Servidor: esgestao.ddns.net
+# Executar no terminal do servidor, um passo de cada vez.
+# Se algum comando falhar, PARAR e corrigir antes de continuar.
+# Nao iniciar a API se a instalacao, migracao ou build tiver falhado.
+
+# Entrar na pasta da aplicacao.
+cd /var/www/esgestao.ddns.net
+
+# 1. Criar o backup antes da atualizacao.
+# Confirmar que o backup terminou com sucesso antes de continuar.
+sudo -u esgestao -H npm run db:backup
+
+# 2. Parar a API.
+sudo systemctl stop esgestao-api
+
+# 3. Atualizar o codigo.
+sudo -u esgestao -H git pull --ff-only
+
+# 4. Confirmar o ultimo commit recebido.
+sudo -u esgestao -H git log -1 --oneline
+
+# 5. Instalar as dependencias, incluindo as necessarias para o build.
+# A opcao allow-remote=root permite o pacote SheetJS declarado no projeto.
+sudo -u esgestao -H npm ci --include=dev --allow-remote=root
+
+# 6. Corrigir a permissao de execucao do motor Prisma.
+# Este comando deve ser repetido depois de cada npm ci.
+sudo chmod 755 node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x
+
+# 6.1. Testar a execucao do motor com o utilizador da aplicacao.
+# So continuar se aparecer a versao do motor sem erro.
+sudo -u esgestao -H ./node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x --version
+
+# 7. Gerar o cliente Prisma para MySQL.
+sudo -u esgestao -H npm run db:generate:mysql
+
+# 8. Aplicar as migracoes pendentes.
+sudo -u esgestao -H npm run db:deploy:mysql
+
+# 9. Confirmar o estado das migracoes.
+sudo -u esgestao -H npx prisma migrate status --schema prisma/mysql/schema.prisma
+
+# 10. Gerar e verificar o frontend.
+sudo -u esgestao -H npm run build
+sudo -u esgestao -H npm run verify:pwa
+
+# 11. Voltar a iniciar a API.
+sudo systemctl start esgestao-api
+
+# 12. Confirmar que a API esta ativa.
+sudo systemctl status esgestao-api --no-pager
+
+# 13. Testar a API, permitindo alguns segundos para arrancar.
+# O resultado esperado inclui: "ok":true
+curl -fsS --retry 5 --retry-connrefused --retry-delay 2 --max-time 10 http://127.0.0.1:3001/api/health
+
+# FIM DA ATUALIZACAO
+# Abrir a webapp e confirmar que a versao publicada funciona.
+
+
+# DIAGNOSTICO - EXECUTAR APENAS SE O TESTE DO PASSO 6.1 DER EACCES
+# Nao continuar para as migracoes enquanto o erro persistir.
+# Enviar o resultado destes comandos para analisar as permissoes e o disco.
+# Nao usar chmod 777 nem alterar permissoes recursivamente.
+
+# Ver as permissoes do ficheiro e das pastas do caminho:
+# namei -l /var/www/esgestao.ddns.net/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x
+
+# Ver se o disco impede a execucao de programas (opcao noexec):
+# findmnt -T /var/www/esgestao.ddns.net/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x -o TARGET,OPTIONS
+
+# Se a API nao arrancar no passo 11 ou 12, consultar os registos:
+# sudo journalctl -u esgestao-api -n 80 --no-pager

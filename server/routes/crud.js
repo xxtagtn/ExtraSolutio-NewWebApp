@@ -222,6 +222,9 @@ export function normalizeEvent(input) {
       'signaledAt',
       'billingPaymentDate', 'remainingPaymentDate', 'status', 'statusMode', 'notes', 'clientName',
     ]),
+    // Empty planned clocks mean "remove", not "leave the previous value".
+    startTime: input.startTime === undefined ? undefined : input.startTime || null,
+    endTime: input.endTime === undefined ? undefined : input.endTime || null,
     ...(input.serviceReference !== undefined
       ? { serviceReference: String(input.serviceReference || '').trim().slice(0, 160) || null }
       : {}),
@@ -437,8 +440,8 @@ export function normalizeAssignment(input) {
       : (asInt(input.workLocationId) || null),
     ...(input.assignmentDate !== undefined ? { assignmentDate: input.assignmentDate ? toDate(input.assignmentDate) : null } : {}),
     role: input.role,
-    plannedCheckIn: input.plannedCheckIn === undefined ? undefined : input.plannedCheckIn,
-    plannedCheckOut: input.plannedCheckOut === undefined ? undefined : input.plannedCheckOut,
+    plannedCheckIn: input.plannedCheckIn === undefined ? undefined : input.plannedCheckIn || null,
+    plannedCheckOut: input.plannedCheckOut === undefined ? undefined : input.plannedCheckOut || null,
     // An explicitly cleared punch must survive compact(), which omits empty strings.
     checkIn: input.checkIn === undefined ? undefined : input.checkIn || null,
     checkOut: input.checkOut === undefined ? undefined : input.checkOut || null,

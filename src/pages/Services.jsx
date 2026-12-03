@@ -399,7 +399,9 @@ function toForm(row) {
       : 'none';
   const savedAssignments = (row.assignments || []).map((item) => {
     const validationStatus = item.validationStatus || 'pending';
-    const legacyTimesArePlanned = !item.plannedCheckIn
+    // Without an event forecast, actual punches must not become legacy planned clocks.
+    const legacyTimesArePlanned = Boolean(row.startTime || row.endTime)
+      && !item.plannedCheckIn
       && !item.plannedCheckOut
       && ['pending', 'reopened'].includes(validationStatus)
       && !item.clientCheckIn

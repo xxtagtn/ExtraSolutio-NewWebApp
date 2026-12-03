@@ -145,6 +145,7 @@ export function publicDailyPunchPayload(state) {
     assignmentId: service.assignmentId, eventName: service.eventName, clientName: service.clientName,
     location: service.location, workLocation: service.workLocation, role: service.role,
     ...publicUniform(service),
+    plannedCheckIn: service.plannedCheckIn, plannedCheckOut: service.plannedCheckOut,
     startTime: service.startTime, endTime: service.endTime, checkIn: service.checkIn, checkOut: service.checkOut,
     state: service.state, expired: service.expired, checkOutAvailableAt: service.checkOutAvailableAt,
     checkOutAvailableTime: service.checkOutAvailableTime, checkOutRetryAfterMs: service.checkOutRetryAfterMs,

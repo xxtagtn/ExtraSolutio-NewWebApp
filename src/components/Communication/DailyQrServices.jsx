@@ -3,10 +3,8 @@ import { useState } from 'react';
 import QrLocationLink from './QrLocationLink.jsx';
 import QrLinkHeader from './QrLinkHeader.jsx';
 import QrUniform from './QrUniform.jsx';
-
-function schedule(service) {
-  return [service.startTime || '--:--', service.endTime || '--:--'].join(' → ');
-}
+import QrPlannedSchedule from './QrPlannedSchedule.jsx';
+import { qrPlannedScheduleLine } from '../../utils/qrConsultationSummary.js';
 
 export default function DailyQrServices({ payload, saving, onRegister, showHeader = true, themed = false }) {
   const [selection, setSelection] = useState(null);
@@ -34,7 +32,7 @@ export default function DailyQrServices({ payload, saving, onRegister, showHeade
         <label key={service.assignmentId}>
           <input type="radio" name="daily-service" value={service.assignmentId} checked={selectedId === service.assignmentId}
             onChange={() => setSelection({ id: service.assignmentId, revision: payload.revision })} />
-          <span><strong>{service.eventName}</strong><small>{schedule(service)} · {service.role}</small>
+          <span><strong>{service.eventName}</strong><small>{qrPlannedScheduleLine(service)} · {service.role}</small>
             {(service.workLocation || service.location) && <small>{service.workLocation || service.location}</small>}</span>
         </label>
       ))}
@@ -50,7 +48,7 @@ export default function DailyQrServices({ payload, saving, onRegister, showHeade
       </header>
       <dl className="qr-check-details">
         <div><dt>Função</dt><dd>{current.role || '-'}</dd></div>
-        <div><dt>Previsto</dt><dd>{schedule(current)}</dd></div>
+        <QrPlannedSchedule service={current} label="Previsto" />
         <div><dt>Entrada</dt><dd>{current.checkIn || 'Por registar'}</dd></div>
         <div><dt>Saída</dt><dd>{current.checkOut || 'Por registar'}</dd></div>
       </dl>

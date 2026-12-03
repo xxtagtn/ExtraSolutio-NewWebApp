@@ -24,7 +24,14 @@ export function qrSummaryRecords(payload) {
 }
 
 export function qrPlannedSchedule(service) {
-  return `${(service.plannedCheckIn ?? service.startTime) || '--:--'} → ${(service.plannedCheckOut ?? service.endTime) || '--:--'}`;
+  const start = service.plannedCheckIn ?? service.startTime;
+  const end = service.plannedCheckOut ?? service.endTime;
+  return start || end ? `${start || '--:--'} → ${end || '--:--'}` : 'A definir';
+}
+
+export function qrPlannedScheduleLine(service) {
+  const schedule = qrPlannedSchedule(service);
+  return `${schedule === 'A definir' ? 'Horário' : 'Horário previsto'}: ${schedule}`;
 }
 
 export function qrSummaryText(payload) {
@@ -35,7 +42,7 @@ export function qrSummaryText(payload) {
     lines.push('', service.eventName);
     if (payload.scope === 'month') lines.push(`Dia: ${qrSummaryDate(service.assignmentDate)}`);
     if (service.role) lines.push(`Função: ${service.role}`);
-    lines.push(`Horário previsto: ${qrPlannedSchedule(service)}`, 'Horário de picagem:');
+    lines.push(qrPlannedScheduleLine(service), 'Horário de picagem:');
     lines.push(`Entrada registada: ${service.checkIn || 'Sem registo'}`, `Saída registada: ${service.checkOut || 'Sem registo'}`,
       `Horas trabalhadas: ${recordedIntervalLabel(service.checkIn, service.checkOut)}`);
   }
