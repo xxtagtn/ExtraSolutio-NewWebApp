@@ -11,6 +11,85 @@ import {
 const importedXlsx = await import('xlsx-js-style');
 const XLSX = importedXlsx.default || importedXlsx;
 
+function minuteExportRow(overrides = {}, eventOverrides = {}) {
+  return {
+    event: {
+      id: 400, name: 'Servico ao minuto', date: '2026-11-01',
+      clientHourBillingMode: 'minute', clientHourBillingEffectiveFrom: '2026-11-01',
+      requiredRoles: [{ role: 'Mesa', agreedRate: 10.2 }], ...eventOverrides,
+    },
+    assignment: {
+      id: 401, collaboratorId: 1, collaborator: { name: 'Ana' }, role: 'Mesa',
+      assignmentDate: '2026-11-01', checkIn: '17:10', checkOut: '21:56',
+      validatedCheckIn: '17:10', validatedCheckOut: '21:56',
+      clientCheckIn: '17:00', clientCheckOut: '22:00',
+      clientRealHours: 5, clientBillableHours: 5, validationStatus: 'validated',
+      ...overrides,
+    },
+    staffScheduleHours: 5, clientHours: 5,
+  };
+}
+
+for (const workLocationsEnabled of [false, true]) {
+  test(`minute XLSX separates exact client hours from rounded Staff and survives serialization (locations: ${workLocationsEnabled})`, () => {
+    const row = minuteExportRow({}, { workLocationsEnabled });
+    const before = structuredClone(row);
+    const workbook = createStaffScheduleWorkbook([row], { XLSX });
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const staffColumn = workLocationsEnabled ? 'K' : 'J';
+    const clientColumn = workLocationsEnabled ? 'L' : 'K';
+    const valueColumn = workLocationsEnabled ? 'N' : 'M';
+    assert.equal(sheet[`${staffColumn}6`].v, 'Horas Staff');
+    assert.equal(sheet[`${clientColumn}6`].v, 'Horas faturáveis');
+    assert.equal(sheet[`${staffColumn}7`].v, 5 / 24);
+    assert.equal(sheet[`${clientColumn}7`].v, 286 / 1440);
+    assert.equal(sheet[`${valueColumn}7`].v, 48.62);
+    assert.equal(sheet.H4.v, 48.62);
+    assert.equal(sheet.B4.v, 5 / 24);
+    assert.equal(sheet.B5.f, `SUBTOTAL(109,${clientColumn}7:${clientColumn}7)`);
+    assert.equal(XLSX.utils.format_cell(sheet.B5), '4h46');
+    assert.equal(XLSX.utils.format_cell(sheet[`${clientColumn}7`]), '4h46');
+    assert.equal(sheet['!autofilter'].ref, `A6:${valueColumn}7`);
+    assert.equal(sheet['!cols'].at(-1).hidden, true);
+    const restoredBook = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+    const restored = restoredBook.Sheets[restoredBook.SheetNames[0]];
+    assert.equal(restored[`${clientColumn}7`].v, 286 / 1440);
+    assert.equal(restored.B5.f, sheet.B5.f);
+    assert.equal(restored.H4.v, 48.62);
+    assert.deepEqual(row, before, 'export must not mutate clocks, shared hour caches or payment data');
+    assert.equal(buildStaffScheduleRows([row])[0].hours, 5);
+    assert.equal(buildStaffSchedulePdfHtml([row]).includes('5:00h'), true, 'Staff PDF remains unchanged');
+  });
+}
+
+test('mixed XLSX applies the cutoff per continuous service day, including overnight, minimum and zero durations', () => {
+  const rows = [
+    minuteExportRow({ assignmentDate: '2026-10-31' }),
+    minuteExportRow(),
+    minuteExportRow({ assignmentDate: '2026-11-02', checkIn: '22:53', checkOut: '00:10',
+      validatedCheckIn: '22:53', validatedCheckOut: '00:10' }),
+    minuteExportRow({}, { id: 500, name: 'Minimo', minimumHoursSnapshot: 6 }),
+    minuteExportRow({ validatedCheckIn: '17:10', validatedCheckOut: '17:10' }, { id: 600, name: 'Zero' }),
+  ];
+  const workbook = createStaffScheduleWorkbook(rows, { XLSX });
+  const mixed = workbook.Sheets[workbook.SheetNames[0]];
+  assert.equal(mixed.K7.v, 300 / 1440, 'previous day keeps its rounded policy');
+  assert.equal(mixed.K8.v, 286 / 1440);
+  assert.equal(mixed.K9.v, 77 / 1440, 'overnight is charged to the service day');
+  assert.equal(XLSX.utils.format_cell(mixed.B5), '11h03');
+  assert.equal(mixed.B5.f, 'SUBTOTAL(109,K7:K9)');
+  assert.equal(Number(mixed.H4.v.toFixed(2)), 112.71);
+  assert.equal(workbook.Sheets.Minimo.K7.v, 6 / 24);
+  assert.equal(workbook.Sheets.Zero.K7.v, 0);
+  const legacy = createStaffScheduleWorkbook([rows[0]], { XLSX }).Sheets['Servico ao minuto'];
+  assert.equal(legacy.J6.v, 'Total horas');
+  assert.equal(legacy.J7.v, 5 / 24);
+  assert.equal(legacy.A5?.v || '', '');
+  const selected = createStaffScheduleWorkbook([rows[1]], { XLSX }).Sheets['Servico ao minuto'];
+  assert.equal(selected.B5.v, 286 / 1440);
+  assert.equal(selected.H4.v, 48.62);
+});
+
 function filterWorkbookRows(workLocationsEnabled = false) {
   const event = { id: 100, name: 'Evento com filtros', client: { name: 'Cliente QA' },
     date: '2026-10-16', workLocationsEnabled,
@@ -142,6 +221,7 @@ test('builds printable staff schedule rows from validation rows', () => {
     checkIn: '10:00',
     checkOut: '16:00',
     hours: 6,
+    billableHours: 6,
     rate: 12.5,
     totalValue: 75,
     notes: 'Entrada confirmada',

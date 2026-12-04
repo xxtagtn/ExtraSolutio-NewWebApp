@@ -1,5 +1,6 @@
 import { effectiveRowDateKey, effectiveRowStartTime } from './timeValidationFilters.js';
 import { durationHours } from './formatters.js';
+import { clientBillingChargeHours, clientHourBillingMode } from './clientHourBilling.js';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -116,6 +117,7 @@ export function buildStaffScheduleRows(rows) {
         checkIn: formatTime(row.assignment.checkIn),
         checkOut: formatTime(row.assignment.checkOut),
         hours,
+        billableHours,
         rate,
         totalValue: Number((billableHours * rate).toFixed(2)),
         notes: row.assignment.validationNotes || '',
@@ -488,7 +490,12 @@ export function createStaffScheduleWorkbook(rows, options = {}) {
     throw new Error('XLSX engine is required to create the staff schedule workbook.');
   }
 
-  const scheduleRows = buildStaffScheduleRows(rows);
+  const isMinuteRow = (row) => row?.event && row?.assignment
+    && clientHourBillingMode(row.event, row.assignment) === 'minute';
+  const showClientBilling = (rows || []).some(isMinuteRow);
+  const scheduleRows = buildStaffScheduleRows((rows || []).map((row) => isMinuteRow(row)
+    ? { ...row, clientHours: clientBillingChargeHours(row.assignment, row.event) }
+    : row));
   const groups = groupByEventWorkbook(scheduleRows);
   const showWorkLocation = scheduleRows.some((row) => row.workLocationsEnabled);
   const headers = [
@@ -502,13 +509,16 @@ export function createStaffScheduleWorkbook(rows, options = {}) {
     'Função',
     'Entrada Staff',
     'Saída Staff',
-    'Total horas',
+    showClientBilling ? 'Horas Staff' : 'Total horas',
+    ...(showClientBilling ? ['Horas faturáveis'] : []),
     'Notas',
   ];
   const columnCount = headers.length;
-  const hoursColumn = workbookColumnName(XLSX, headers.indexOf('Total horas'));
+  const hoursColumn = workbookColumnName(XLSX, headers.indexOf(showClientBilling ? 'Horas Staff' : 'Total horas'));
+  const billingColumn = showClientBilling ? workbookColumnName(XLSX, headers.indexOf('Horas faturáveis')) : null;
   const valueColumn = workbookColumnName(XLSX, columnCount);
   const hoursFormat = '[h]:mm"h"';
+  const billingFormat = '[h]"h"mm';
   const moneyFormat = '#,##0.00" \u20ac"';
   const rightLabelColumn = Math.max(2, Math.floor(columnCount / 2));
   const usedNames = new Set();
@@ -516,6 +526,8 @@ export function createStaffScheduleWorkbook(rows, options = {}) {
 
   for (const group of groups) {
     const groupHours = group.rows.reduce((sum, row) => sum + Number(row.hours || 0), 0);
+    const billingDuration = (hours) => Math.round(hours * 60) / 1440;
+    const groupBillingDuration = group.rows.reduce((sum, row) => sum + billingDuration(row.billableHours), 0);
     const groupValue = group.rows.reduce((sum, row) => sum + Number(row.totalValue || 0), 0);
     const metadataRow = (leftLabel, leftValue, rightLabel, rightValue) => {
       const row = Array(columnCount).fill('');
@@ -530,7 +542,7 @@ export function createStaffScheduleWorkbook(rows, options = {}) {
       metadataRow('Evento/Serviço', group.eventName, 'Cliente', group.clientName),
       metadataRow('Período', workbookPeriod(group.rows), 'Local', workbookLocation(group.rows)),
       metadataRow('Total de horas Staff', groupHours / 24, 'Valor total dos serviços', groupValue),
-      [],
+      showClientBilling ? metadataRow('Total de horas faturáveis', groupBillingDuration, '', '') : [],
       [...headers, 'Valor do serviço'],
       ...group.rows.map((row) => [
         row.clientName,
@@ -544,6 +556,7 @@ export function createStaffScheduleWorkbook(rows, options = {}) {
         row.checkIn,
         row.checkOut,
         row.hours / 24,
+        ...(showClientBilling ? [billingDuration(row.billableHours)] : []),
         row.notes || '-',
         row.totalValue,
       ]),
@@ -551,11 +564,15 @@ export function createStaffScheduleWorkbook(rows, options = {}) {
     const sheet = XLSX.utils.aoa_to_sheet(data);
     const lastRow = data.length;
     sheet.B4 = { t: 'n', v: groupHours / 24, f: `SUBTOTAL(109,${hoursColumn}7:${hoursColumn}${lastRow})`, z: hoursFormat };
+    if (showClientBilling) {
+      sheet.B5 = { t: 'n', v: groupBillingDuration, f: `SUBTOTAL(109,${billingColumn}7:${billingColumn}${lastRow})`, z: billingFormat };
+    }
     sheet[`${workbookColumnName(XLSX, rightLabelColumn + 1)}4`] = {
       t: 'n', v: groupValue, f: `ROUND(SUBTOTAL(109,${valueColumn}7:${valueColumn}${lastRow}),2)`, z: moneyFormat,
     };
     for (let row = 7; row <= lastRow; row += 1) {
       sheet[`${hoursColumn}${row}`].z = hoursFormat;
+      if (showClientBilling) sheet[`${billingColumn}${row}`].z = billingFormat;
       sheet[`${valueColumn}${row}`].z = moneyFormat;
     }
     const labelStyle = {
@@ -588,6 +605,7 @@ export function createStaffScheduleWorkbook(rows, options = {}) {
     styleWorkbookRange(XLSX, sheet, 1, 3, 0, 0, labelStyle);
     styleWorkbookRange(XLSX, sheet, 1, 3, rightLabelColumn, rightLabelColumn, labelStyle);
     styleWorkbookRange(XLSX, sheet, 3, 3, 0, columnCount - 1, summaryStyle);
+    if (showClientBilling) styleWorkbookRange(XLSX, sheet, 4, 4, 0, columnCount - 1, summaryStyle);
     styleWorkbookRange(XLSX, sheet, 5, 5, 0, columnCount - 1, headerStyle);
     sheet['!cols'] = [
       { wch: 26 },
@@ -601,10 +619,11 @@ export function createStaffScheduleWorkbook(rows, options = {}) {
       { wch: 14 },
       { wch: 14 },
       { wch: 14 },
+      ...(showClientBilling ? [{ wch: 18 }] : []),
       { wch: 34 },
       { wch: 18, hidden: true },
     ];
-    sheet['!rows'] = [{ hpt: 26 }, { hpt: 20 }, { hpt: 20 }, { hpt: 32 }, { hpt: 8 }, { hpt: 22 }];
+    sheet['!rows'] = [{ hpt: 26 }, { hpt: 20 }, { hpt: 20 }, { hpt: 32 }, { hpt: showClientBilling ? 32 : 8 }, { hpt: 22 }];
     // Keep the hidden per-service value inside the filter/sort range so it
     // always follows its collaborator when Excel reorders the visible columns.
     sheet['!autofilter'] = { ref: `A6:${valueColumn}${lastRow}` };
