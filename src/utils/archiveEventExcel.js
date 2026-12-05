@@ -55,8 +55,9 @@ export function createArchiveEventWorkbook(events, XLSX, { archived = true } = {
         staff += staffTime;
         billed += billedTime;
       }
-      schedules.push([...(single ? [] : [name]), row.collaborator?.name || row.collaboratorName || '', row.role || '',
-        dateFormat(assignmentEventDay(row, event)), clock(row.checkIn), clock(row.checkOut), staffTime,
+      schedules.push([...(single ? [] : [name]), row.collaborator?.name || row.collaboratorName || '',
+        ...(archived ? [] : [String(row.collaborator?.nif || '')]), row.role || '',
+        dateFormat(assignmentEventDay(row, event)), ...(archived ? [clock(row.checkIn), clock(row.checkOut), staffTime] : []),
         ...clientTimes(row).map(clock), billedTime, row.validationNotes || '',
         ...(archived ? [] : [validated ? 'Validado' : 'Por validar'])]);
     }
@@ -70,8 +71,9 @@ export function createArchiveEventWorkbook(events, XLSX, { archived = true } = {
   }
   const workbook = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet([]);
-  const widths = single ? [27, 17, 14, 14, 14, 14, 16, 15, 17, 25] : [31, 24, 16, 15, 14, 16, 16, 16, 14, 19, 23, 14];
-  if (!archived && single) widths.push(15);
+  const widths = archived
+    ? (single ? [27, 17, 14, 14, 14, 14, 16, 15, 17, 25] : [31, 24, 16, 15, 14, 16, 16, 16, 14, 19, 23, 14])
+    : (single ? [27, 16, 17, 14, 16, 15, 17, 25, 15] : [31, 27, 16, 17, 14, 16, 16, 18, 25, 23, 14]);
   sheet['!cols'] = widths.map((wch) => ({ wch }));
   sheet['!merges'] = [];
   sheet['!rows'] = [];
@@ -128,21 +130,25 @@ export function createArchiveEventWorkbook(events, XLSX, { archived = true } = {
     row([name], { fill: 'E2E2E2', bold: true, size: 16, height: 25, spans: [widths.length], center: true });
     row([`Cliente: ${client || '-'}`, `Data: ${start === end ? start : start + ' a ' + end}`,
       `Estado: ${archived ? 'Arquivado' : clientFinancialState(selected[0]).label}`, `Pagamento: ${payment || '-'}`],
-      { spans: [3, 3, 2, archived ? 2 : 3], height: 28 });
-    const spans = [2, 2, 2, 2, 1, archived ? 1 : 2];
-    row(['Colaboradores', staffHoursLabel, billedHoursLabel, 'Total c/ IVA', 'Recebido', 'Saldo'], { ...headersStyle, spans });
-    row([collaboratorCount, staff, billed, total, received, balance], { spans, center: true,
-      formats: { 1: '[h]:mm', 2: '[h]:mm', 3: currency, 4: currency, 5: currency } });
+      { spans: archived ? [3, 3, 2, 2] : [3, 2, 2, 2], height: 28 });
+    const spans = archived ? [2, 2, 2, 2, 1, 1] : [2, 2, 2, 1, 2];
+    row(['Colaboradores', ...(archived ? [staffHoursLabel] : []), billedHoursLabel, 'Total c/ IVA', 'Recebido', 'Saldo'], { ...headersStyle, spans });
+    row([collaboratorCount, ...(archived ? [staff] : []), billed, total, received, balance], { spans, center: true,
+      formats: archived ? { 1: '[h]:mm', 2: '[h]:mm', 3: currency, 4: currency, 5: currency }
+        : { 1: '[h]:mm', 2: currency, 3: currency, 4: currency } });
   } else {
-    row([`${selected.length} eventos ${archived ? 'arquivados' : 'selecionados'}`], { fill: 'E2E2E2', bold: true, height: 25, spans: [12], center: true });
-    table(['Evento/Serviço', 'Cliente', 'Data inicial', 'Data final', staffHoursLabel, billedHoursLabel, 'Total c/ IVA', 'Recebido', 'Saldo', 'Pagamento', 'Sem IVA', 'IVA'],
-      summary, { 4: '[h]:mm', 5: '[h]:mm', 6: currency, 7: currency, 8: currency, 10: currency, 11: currency }, 'Totais dos serviços');
+    row([`${selected.length} eventos ${archived ? 'arquivados' : 'selecionados'}`], { fill: 'E2E2E2', bold: true, height: 25, spans: [widths.length], center: true });
+    table(['Evento/Serviço', 'Cliente', 'Data inicial', 'Data final', ...(archived ? [staffHoursLabel] : []), billedHoursLabel, 'Total c/ IVA', 'Recebido', 'Saldo', 'Pagamento', 'Sem IVA', 'IVA'],
+      archived ? summary : summary.map((values) => values.filter((_, index) => index !== 4)),
+      archived ? { 4: '[h]:mm', 5: '[h]:mm', 6: currency, 7: currency, 8: currency, 10: currency, 11: currency }
+        : { 4: '[h]:mm', 5: currency, 6: currency, 7: currency, 9: currency, 10: currency }, 'Totais dos serviços');
   }
   cursor++;
   band(archived ? 'HORÁRIOS VALIDADOS' : 'COLABORADORES E HORÁRIOS');
   const offset = single ? 0 : 1;
-  table([...(single ? [] : ['Evento/Serviço']), 'Colaborador', 'Função', 'Data', 'Entrada staff', 'Saída staff', 'Horas staff', 'Entrada cliente', 'Saída cliente', 'Horas faturáveis', 'Notas', ...(archived ? [] : ['Validação'])],
-    schedules, { [5 + offset]: '[h]:mm', [8 + offset]: '[h]:mm' }, 'Total', true);
+  table([...(single ? [] : ['Evento/Serviço']), 'Colaborador', ...(archived ? [] : ['NIF']), 'Função', 'Data',
+    ...(archived ? ['Entrada staff', 'Saída staff', 'Horas staff'] : []), 'Entrada cliente', 'Saída cliente', 'Horas faturáveis', 'Notas', ...(archived ? [] : ['Validação'])],
+    schedules, archived ? { [5 + offset]: '[h]:mm', [8 + offset]: '[h]:mm' } : { [6 + offset]: '[h]:mm' }, 'Total', true);
   cursor++;
   for (const [label, col] of [['Sem IVA', 10], ['IVA', 11], ['Total com IVA', 6]]) {
     row([label, sumMoney(...summary.map((values) => values[col]))], { fill: 'EAEAEA', bold: label === 'Total com IVA', formats: { 1: currency } });

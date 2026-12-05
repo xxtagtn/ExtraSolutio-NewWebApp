@@ -275,7 +275,7 @@ test('invalid configuration and unauthorized writes are rejected without any mon
   assert.deepEqual(await read(event.id), before);
 });
 
-test('Excel exports retain identical staff duration and show minute client duration for single and multi-event reports', async () => {
+test('finance Excel shows minute client duration while archived reports retain staff duration for single and multi-event reports', async () => {
   const event = await fixture({ clientHourBillingMode: 'minute', clientHourBillingEffectiveFrom: new Date('2026-12-01') });
   for (const events of [[event], [event, { ...event, id: event.id + 100, name: 'Second report event' }]]) {
     const minute = createArchiveEventWorkbook(events, XLSX, { archived: false });
@@ -284,7 +284,11 @@ test('Excel exports retain identical staff duration and show minute client durat
     const minuteValues = values(minute), legacyValues = values(legacy);
     assert.equal(minuteValues.some((value) => Math.abs(value - 286 / 1440) < 1e-12), true);
     assert.equal(legacyValues.some((value) => Math.abs(value - 286 / 1440) < 1e-12), false);
-    assert.equal(minuteValues.filter((value) => value === 300 / 1440).length > 0, true);
+    const archived = values(createArchiveEventWorkbook(events, XLSX));
+    assert.equal(archived.some((value) => value === 300 / 1440), true);
+    const labels = Object.values(minute.Sheets[minute.SheetNames[0]]).filter((cell) => cell?.t === 's').map((cell) => cell.v);
+    assert.equal(labels.includes('NIF'), true);
+    assert.equal(labels.includes('Horas staff'), false);
   }
 });
 

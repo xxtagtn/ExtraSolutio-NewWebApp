@@ -9,7 +9,7 @@ const port = 5198, base = 'http://127.0.0.1:' + port;
 const server = await createServer({ server: { host: '127.0.0.1', port, strictPort: true } });
 const client = { id: 1, name: 'Cliente QA', billingMethod: 'monthly', paymentTerm: 'days_15', status: 'active' };
 const assignment = (id, overrides = {}) => ({
-  id, collaboratorId: id, collaborator: { id, name: 'Pessoa QA ' + id }, role: 'Emp.Mesa',
+  id, collaboratorId: id, collaborator: { id, name: 'Pessoa QA ' + id, nif: String(id).padStart(9, '0') }, role: 'Emp.Mesa',
   status: 'confirmed', assignmentDate: '2026-11-01', checkIn: '08:00', checkOut: '12:00',
   clientCheckIn: '08:00', clientCheckOut: '12:00', validationStatus: 'validated', ...overrides,
 });
@@ -66,21 +66,22 @@ try {
     const single = await download('Exportar 1 evento', 'Resumo do evento');
     assert.equal(single.A5.v, 32);
     assert.equal(single.A7.v, 'COLABORADORES E HORÁRIOS');
-    assert.equal(single.K9.v, 'Validado');
+    assert.equal(single.I9.v, 'Validado');
+    assert.equal(single.B8.v, 'NIF');
+    assert.equal(single.B9.v, '000000001');
+    assert.equal(single.C8.v, 'Função');
     for (let index = 0; index < 31; index += 1) {
       const row = index + 10;
       assert.equal(single['A' + row].v, 'Pessoa QA ' + (100 + index));
-      assert.equal(single['C' + row].v, '02/11/2026');
-      assert.equal(single['K' + row].v, 'Por validar');
-      assert.equal(single['F' + row]?.v || '', '');
-      assert.equal(single['I' + row]?.v || '', '');
+      assert.equal(single['D' + row].v, '02/11/2026');
+      assert.equal(single['I' + row].v, 'Por validar');
+      assert.equal(single['G' + row]?.v || '', '');
     }
-    assert.equal(single.D40.v, '08:00');
     assert.equal(single.E40?.v || '', '');
-    assert.equal(single.F41.v, 4 / 24);
-    assert.equal(single.I41.v, 4 / 24);
-    assert.equal(single.G5.v, 123);
-    assert.equal(single['!autofilter'].ref, 'A8:K40');
+    assert.equal(single.F40?.v || '', '');
+    assert.equal(single.G41.v, 4 / 24);
+    assert.equal(single.E5.v, 123);
+    assert.equal(single['!autofilter'].ref, 'A8:I40');
     await check(1).uncheck();
     assert.equal(await bar.count(), 0);
     await check(1).check(); await check(2).check();
@@ -88,14 +89,19 @@ try {
     const sheet = await download('Exportar 2 eventos', 'Resumo dos eventos');
     assert.equal(sheet.A2.v, '2 eventos selecionados');
     assert.equal(sheet.A4.v, 'Evento QA 1'); assert.equal(sheet.A5.v, 'Evento QA 2');
-    assert.equal(sheet.G6.v, 246); assert.equal(sheet.H6.v, 0); assert.equal(sheet.I6.v, 246);
+    assert.equal(sheet.F6.v, 246); assert.equal(sheet.G6.v, 0); assert.equal(sheet.H6.v, 246);
     assert.equal(sheet.B10.v, 'Pessoa QA 1');
     assert.equal(sheet.B41.v, 'Pessoa QA 130');
     assert.equal(sheet.B42.v, 'Pessoa QA 2');
-    assert.equal(sheet.L42.v, 'Por validar');
-    assert.equal(sheet.G43.v, 4 / 24);
-    assert.equal(sheet.J43.v, 4 / 24);
-    assert.equal(sheet['!autofilter'].ref, 'A9:L42');
+    assert.equal(sheet.C9.v, 'NIF'); assert.equal(sheet.C10.v, '000000001');
+    assert.equal(sheet.D9.v, 'Função');
+    assert.equal(sheet.J42.v, 'Por validar');
+    assert.equal(sheet.H43.v, 4 / 24);
+    assert.equal(sheet['!autofilter'].ref, 'A9:J42');
+    for (const exported of [single, sheet]) {
+      const labels = Object.values(exported).filter((cell) => cell?.t === 's').map((cell) => cell.v);
+      for (const removed of ['Horas staff', 'Horas staff validadas', 'Entrada staff', 'Saída staff']) assert.equal(labels.includes(removed), false);
+    }
     await bar.getByRole('button', { name: 'Cancelar', exact: true }).click();
     assert.equal(await bar.count(), 0); assert.equal(await check(1).count(), 0);
     await page.getByRole('button', { name: 'Selecionar eventos', exact: true }).click();
