@@ -1,11 +1,11 @@
 import { billingToday } from '../../shared/clientBillingCalendar.js';
 import { invoiceIsIssued } from '../../shared/invoiceLifecycle.js';
 import { paymentInvoiceEventIds } from '../../shared/invoicePaymentCoverage.js';
-import { sumMoney } from '../../shared/money.js';
+import { roundMoney, sumMoney } from '../../shared/money.js';
 import { clientFinancialState } from './clientFinancialState.js';
 import { clientPaymentTax } from './clientPaymentTotal.js';
 import { activeEventAssignments, assignmentEventDay, eventDayKey } from './eventCancelledDays.js';
-import { billableEventAssignments } from './eventFinancialRules.js';
+import { billableEventAssignments, clientRateForAssignment } from './eventFinancialRules.js';
 import { isFinanceReadyEvent } from './financeReadiness.js';
 import { isExternalOnlyService } from './externalServiceWorkflow.js';
 import { staffWorkedHours } from './serviceFinance.js';
@@ -50,7 +50,10 @@ export function createArchiveEventWorkbook(events, XLSX, { archived = true } = {
     for (const row of rows) {
       const validated = hasValidatedHours(row);
       const staffTime = validated ? duration(staffWorkedHours(row)) : '';
-      const billedTime = validated ? duration(clientBillingChargeHours(row, { ...event, startTime: '', endTime: '' })) : '';
+      const billedHours = validated ? clientBillingChargeHours(row, { ...event, startTime: '', endTime: '' }) : 0;
+      const billedTime = validated ? duration(billedHours) : '';
+      const clientRate = clientRateForAssignment(row, event);
+      const clientCost = validated && (clientRate > 0 || billedHours === 0) ? roundMoney(billedHours * clientRate) : '';
       if (validated) {
         staff += staffTime;
         billed += billedTime;
@@ -59,7 +62,7 @@ export function createArchiveEventWorkbook(events, XLSX, { archived = true } = {
         ...(archived ? [] : [String(row.collaborator?.nif || '')]), row.role || '',
         dateFormat(assignmentEventDay(row, event)), ...(archived ? [clock(row.checkIn), clock(row.checkOut), staffTime] : []),
         ...clientTimes(row).map(clock), billedTime, row.validationNotes || '',
-        ...(archived ? [] : [validated ? 'Validado' : 'Por validar'])]);
+        ...(archived ? [] : [validated ? 'Validado' : 'Por validar', clientCost])]);
     }
     const tax = clientPaymentTax(event);
     summary.push([name, event.client?.name || event.clientName || '', dateFormat(event.date),
@@ -73,7 +76,7 @@ export function createArchiveEventWorkbook(events, XLSX, { archived = true } = {
   const sheet = XLSX.utils.aoa_to_sheet([]);
   const widths = archived
     ? (single ? [27, 17, 14, 14, 14, 14, 16, 15, 17, 25] : [31, 24, 16, 15, 14, 16, 16, 16, 14, 19, 23, 14])
-    : (single ? [27, 16, 17, 14, 16, 15, 17, 25, 15] : [31, 27, 16, 17, 14, 16, 16, 18, 25, 23, 14]);
+    : (single ? [27, 16, 17, 14, 16, 15, 17, 25, 15, 18] : [31, 27, 16, 17, 14, 16, 16, 18, 25, 23, 18]);
   sheet['!cols'] = widths.map((wch) => ({ wch }));
   sheet['!merges'] = [];
   sheet['!rows'] = [];
@@ -130,8 +133,8 @@ export function createArchiveEventWorkbook(events, XLSX, { archived = true } = {
     row([name], { fill: 'E2E2E2', bold: true, size: 16, height: 25, spans: [widths.length], center: true });
     row([`Cliente: ${client || '-'}`, `Data: ${start === end ? start : start + ' a ' + end}`,
       `Estado: ${archived ? 'Arquivado' : clientFinancialState(selected[0]).label}`, `Pagamento: ${payment || '-'}`],
-      { spans: archived ? [3, 3, 2, 2] : [3, 2, 2, 2], height: 28 });
-    const spans = archived ? [2, 2, 2, 2, 1, 1] : [2, 2, 2, 1, 2];
+      { spans: [3, 3, 2, 2], height: 28 });
+    const spans = archived ? [2, 2, 2, 2, 1, 1] : [2, 2, 2, 2, 2];
     row(['Colaboradores', ...(archived ? [staffHoursLabel] : []), billedHoursLabel, 'Total c/ IVA', 'Recebido', 'Saldo'], { ...headersStyle, spans });
     row([collaboratorCount, ...(archived ? [staff] : []), billed, total, received, balance], { spans, center: true,
       formats: archived ? { 1: '[h]:mm', 2: '[h]:mm', 3: currency, 4: currency, 5: currency }
@@ -147,8 +150,8 @@ export function createArchiveEventWorkbook(events, XLSX, { archived = true } = {
   band(archived ? 'HORÁRIOS VALIDADOS' : 'COLABORADORES E HORÁRIOS');
   const offset = single ? 0 : 1;
   table([...(single ? [] : ['Evento/Serviço']), 'Colaborador', ...(archived ? [] : ['NIF']), 'Função', 'Data',
-    ...(archived ? ['Entrada staff', 'Saída staff', 'Horas staff'] : []), 'Entrada cliente', 'Saída cliente', 'Horas faturáveis', 'Notas', ...(archived ? [] : ['Validação'])],
-    schedules, archived ? { [5 + offset]: '[h]:mm', [8 + offset]: '[h]:mm' } : { [6 + offset]: '[h]:mm' }, 'Total', true);
+    ...(archived ? ['Entrada staff', 'Saída staff', 'Horas staff'] : []), 'Entrada cliente', 'Saída cliente', 'Horas faturáveis', 'Notas', ...(archived ? [] : ['Validação', 'Custo ao cliente (s/ IVA)'])],
+    schedules, archived ? { [5 + offset]: '[h]:mm', [8 + offset]: '[h]:mm' } : { [6 + offset]: '[h]:mm', [9 + offset]: currency }, 'Total', true);
   cursor++;
   for (const [label, col] of [['Sem IVA', 10], ['IVA', 11], ['Total com IVA', 6]]) {
     row([label, sumMoney(...summary.map((values) => values[col]))], { fill: 'EAEAEA', bold: label === 'Total com IVA', formats: { 1: currency } });

@@ -7,6 +7,7 @@ const event = {
   id: 1, name: 'Evento QA', client: { name: 'Cliente QA' }, date: '2026-11-01',
   status: 'finalized', billingStatus: 'pending', totalRevenue: 59.8, taxAmount: 11.18,
   clientHourBillingMode: 'minute', clientHourBillingEffectiveFrom: '2026-11-01',
+  requiredRoles: [{ role: 'Mesa', agreedRate: 10.2 }],
   assignments: [{
     id: 10, collaboratorId: 1, collaborator: { id: 1, name: 'Pessoa QA', nif: '012345678' }, role: 'Mesa',
     assignmentDate: '2026-11-01', status: 'confirmed', validationStatus: 'validated',
@@ -25,7 +26,7 @@ for (const single of [true, false]) {
     const header = data.findIndex((row) => row.includes('Colaborador'));
     assert.deepEqual(data[header].filter(Boolean), [
       ...(single ? [] : ['Evento/Serviço']), 'Colaborador', 'NIF', 'Função', 'Data',
-      'Entrada cliente', 'Saída cliente', 'Horas faturáveis', 'Notas', 'Validação',
+      'Entrada cliente', 'Saída cliente', 'Horas faturáveis', 'Notas', 'Validação', 'Custo ao cliente (s/ IVA)',
     ]);
     for (const removed of ['Horas staff', 'Horas staff validadas', 'Entrada staff', 'Saída staff']) {
       assert.equal(data.flat().includes(removed), false);
@@ -39,7 +40,12 @@ for (const single of [true, false]) {
     assert.equal(sheet[`${hoursColumn}${first}`].v, 286 / 1440);
     assert.equal(sheet[`${hoursColumn}${last + 1}`].f, `SUBTOTAL(109,${hoursColumn}${first}:${hoursColumn}${last})`);
     assert.equal(sheet[`${hoursColumn}${last + 1}`].v, events.length * 286 / 1440);
-    assert.equal(sheet['!autofilter'].ref, `A${header + 1}:${single ? 'I' : 'J'}${last}`);
+    const costColumn = single ? 'J' : 'K';
+    assert.equal(sheet[`${costColumn}${first}`].v, 48.62);
+    assert.equal(sheet[`${costColumn}${first}`].t, 'n');
+    assert.equal(sheet[`${costColumn}${last + 1}`].v, single ? 48.62 : 97.24);
+    assert.equal(sheet[`${costColumn}${last + 1}`].f, `SUBTOTAL(109,${costColumn}${first}:${costColumn}${last})`);
+    assert.equal(sheet['!autofilter'].ref, `A${header + 1}:${costColumn}${last}`);
     assert.equal(sheet[single ? 'E5' : 'F6'].v, single ? 59.8 : 119.6);
     const net = data.find((row) => row[0] === 'Sem IVA');
     assert.equal(net[1], single ? 48.62 : 97.24);
@@ -48,6 +54,8 @@ for (const single of [true, false]) {
     const reopened = restored.Sheets[restored.SheetNames[0]];
     assert.equal(reopened[`${nifColumn}${first}`].v, '012345678');
     assert.equal(reopened[`${hoursColumn}${first}`].v, 286 / 1440);
+    assert.equal(reopened[`${costColumn}${first}`].v, 48.62);
+    assert.equal(reopened[`${costColumn}${last + 1}`].f, sheet[`${costColumn}${last + 1}`].f);
     assert.deepEqual(events, before);
   });
 }
@@ -60,6 +68,30 @@ test('finance export keeps missing NIF blank and pending durations uncalculated'
   assert.equal(sheet.B9.v, '');
   assert.equal(sheet.G9.v, '');
   assert.equal(sheet.I9.v, 'Por validar');
+  assert.equal(sheet.J9.v, '');
+});
+
+test('per-person client cost respects agreed role rates, policy cutoff, minimums and overnight without allocating event VAT or adjustments', () => {
+  const cases = [
+    { patch: {}, assignment: {}, amount: 48.62 },
+    { patch: { clientHourBillingMode: 'rounded' }, assignment: {}, amount: 51 },
+    { patch: {}, assignment: { assignmentDate: '2026-10-31' }, amount: 51 },
+    { patch: { minimumHoursSnapshot: 6 }, assignment: {}, amount: 61.2 },
+    { patch: {}, assignment: { validatedCheckIn: '22:53', validatedCheckOut: '00:10' }, amount: 13.09 },
+    { patch: { requiredRoles: [{ role: 'Mesa', agreedRate: '12,50' }] }, assignment: {}, amount: 59.58 },
+    { patch: { requiredRoles: [], rateHistory: [{ changes: [{ role: 'Mesa', to: 12 }] }] }, assignment: {}, amount: 57.2 },
+    { patch: { requiredRoles: [], client: { roleRates: [{ role: 'Mesa', rate: 15 }] } }, assignment: {}, amount: 71.5 },
+    { patch: { requiredRoles: [], client: {} }, assignment: {}, amount: '' },
+  ];
+  for (const { patch, assignment, amount } of cases) {
+    const input = { ...structuredClone(event), ...patch };
+    Object.assign(input.assignments[0], assignment, { hourlyRate: 8, totalPay: 40, paymentAdjustment: -5 });
+    const before = structuredClone(input);
+    const sheet = createArchiveEventWorkbook([input], XLSX, { archived: false }).Sheets['Resumo do evento'];
+    assert.equal(sheet.J9.v, amount);
+    assert.equal(sheet.E5.v, 59.8, 'stored event total must not be rewritten by the export');
+    assert.deepEqual(input, before);
+  }
 });
 
 test('archived exports retain their existing Staff columns', () => {
@@ -68,5 +100,6 @@ test('archived exports retain their existing Staff columns', () => {
     const data = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1 });
     for (const label of ['Entrada staff', 'Saída staff', 'Horas staff']) assert.equal(data.flat().includes(label), true);
     assert.equal(data.flat().includes('NIF'), false);
+    assert.equal(data.flat().includes('Custo ao cliente (s/ IVA)'), false);
   }
 });

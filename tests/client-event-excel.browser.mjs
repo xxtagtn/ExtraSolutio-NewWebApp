@@ -16,7 +16,7 @@ const assignment = (id, overrides = {}) => ({
 const events = [1, 2, 3].map((id) => ({
   id, clientId: 1, client, name: 'Evento QA ' + id, date: '2026-11-01', status: 'finalized', statusMode: 'manual',
   billingStatus: 'pending', totalRevenue: 123, taxAmount: 23, paidAmount: 0, staffVatRateSnapshot: 23,
-  requiredRoles: [], externalCosts: [],
+  requiredRoles: [{ role: 'Emp.Mesa', agreedRate: 10.5 }], externalCosts: [],
   assignments: [assignment(id, { validationStatus: id === 2 ? 'pending' : 'validated' })],
 }));
 events[0].isContinuous = true;
@@ -81,7 +81,12 @@ try {
     assert.equal(single.F40?.v || '', '');
     assert.equal(single.G41.v, 4 / 24);
     assert.equal(single.E5.v, 123);
-    assert.equal(single['!autofilter'].ref, 'A8:I40');
+    assert.equal(single.J8.v, 'Custo ao cliente (s/ IVA)');
+    assert.equal(single.J9.v, 42);
+    assert.equal(single.J10.v, '');
+    assert.equal(single.J41.v, 42);
+    assert.equal(single.J41.f, 'SUBTOTAL(109,J9:J40)');
+    assert.equal(single['!autofilter'].ref, 'A8:J40');
     await check(1).uncheck();
     assert.equal(await bar.count(), 0);
     await check(1).check(); await check(2).check();
@@ -97,7 +102,12 @@ try {
     assert.equal(sheet.D9.v, 'Função');
     assert.equal(sheet.J42.v, 'Por validar');
     assert.equal(sheet.H43.v, 4 / 24);
-    assert.equal(sheet['!autofilter'].ref, 'A9:J42');
+    assert.equal(sheet.K9.v, 'Custo ao cliente (s/ IVA)');
+    assert.equal(sheet.K10.v, 42);
+    assert.equal(sheet.K42.v, '');
+    assert.equal(sheet.K43.v, 42);
+    assert.equal(sheet.K43.f, 'SUBTOTAL(109,K10:K42)');
+    assert.equal(sheet['!autofilter'].ref, 'A9:K42');
     for (const exported of [single, sheet]) {
       const labels = Object.values(exported).filter((cell) => cell?.t === 's').map((cell) => cell.v);
       for (const removed of ['Horas staff', 'Horas staff validadas', 'Entrada staff', 'Saída staff']) assert.equal(labels.includes(removed), false);
