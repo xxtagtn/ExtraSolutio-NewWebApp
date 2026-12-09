@@ -11,7 +11,7 @@ await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   for (const width of [390, 1440]) {
-    const collaborators = Array.from({ length: 32 }, (_, i) => ({ id: i + 1, name: `Pessoa QA ${String(i + 1).padStart(2, '0')}`,
+    const collaborators = Array.from({ length: 32 }, (_, i) => ({ id: i + 1, name: `Pessoa QA ${String(32 - i).padStart(2, '0')}`,
       roles: ['Emp.Mesa'], hourlyRate: 8, status: 'active' }));
     const service = { id: 10, name: 'Equipa 32 QA', date: '2026-10-20', isContinuous: false, status: 'confirmed',
       startTime: '10:00', endTime: '18:00', requiredRoles: [{ role: 'Emp.Mesa', qty: 32, agreedRate: 12 }],
@@ -49,9 +49,9 @@ try {
     const rows = page.locator('.service-detail-team-row');
     await rows.first().waitFor();
     assert.equal(await rows.count(), 32);
-    const assertRow = async index => {
+    const assertRow = async (index, collaborator = collaborators[index]) => {
       const row = rows.nth(index);
-      assert.match(await row.locator('.service-collab-trigger').innerText(), new RegExp(collaborators[index].name));
+      assert.match(await row.locator('.service-collab-trigger').innerText(), new RegExp(collaborator.name));
       assert.equal(await row.locator('select').last().inputValue(), 'confirmed');
       assert.equal(await row.locator('input[type="checkbox"]').isChecked(), true);
     };
@@ -77,6 +77,8 @@ try {
     assert.equal(posts, 32);
     assert.equal(service.assignments.length, 32);
     assert.ok(service.assignments.every(a => a.status === 'confirmed' && a.clientSynced));
+    const alphabetical = [...collaborators].sort((a, b) => a.name.localeCompare(b.name, 'pt-PT', { sensitivity: 'base', numeric: true }));
+    for (let i = 0; i < 32; i++) await assertRow(i, alphabetical[i]);
     await page.getByRole('button', { name: 'Guardar alterações', exact: true }).last().click();
     await page.waitForFunction(() => !Array.from(document.querySelectorAll('button')).some(button => button.textContent.includes('A guardar...')));
     assert.equal(posts, 32, 'A second save updates persisted IDs rather than duplicating staff');
@@ -84,7 +86,7 @@ try {
     await page.getByRole('button', { name: 'Colaboradores', exact: true }).click();
     await rows.first().waitFor();
     assert.equal(await rows.count(), 32);
-    for (let i = 0; i < 32; i++) await assertRow(i);
+    for (let i = 0; i < 32; i++) await assertRow(i, alphabetical[i]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
     await page.screenshot({ path: `${output}/saved-${width}.png`, fullPage: true });
     assert.deepEqual(errors, []);

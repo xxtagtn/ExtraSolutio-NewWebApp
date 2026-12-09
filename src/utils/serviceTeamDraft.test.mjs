@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServiceTeamDraft, refreshServiceTeamDraft, teamDraftKey } from './serviceTeamDraft.js';
+import { groupAssignmentsByRole } from './serviceDetail.js';
+import { buildServiceTeamSavePlan } from './serviceTeamSavePlan.js';
 
 const service = (patch = {}) => ({ id: 10, date: '2026-10-20', startTime: '10:00', endTime: '18:00',
   requiredRoles: [{ role: 'Emp.Mesa', qty: 32, agreedRate: 12 }], assignments: [], ...patch });
@@ -68,4 +70,51 @@ test('continuous days keep local edits for every day during a refresh', () => {
   assert.equal(dirty.rows.length, 64);
   assert.equal(refreshServiceTeamDraft(dirty, { ...source, clientFinance: { calculatedAt: 'new' } }), dirty);
   assert.equal(dirty.rows.filter(row => row.collaboratorId && row.assignmentDate === '2026-10-21').length, 1);
+});
+
+test('opening and saving a team orders displayed Portuguese names, with empty slots last and no persistence changes', () => {
+  const assignments = [
+    { id: 1, collaboratorId: 1, collaborator: { name: 'Zulmira' } },
+    { id: 2, collaboratorId: 2, collaborator: { name: 'Nome completo', shortName: 'Álvaro' } },
+    { id: 3, collaboratorId: 3, collaborator: { name: 'Ana' } },
+    { id: 4, collaboratorId: 4, collaborator: { name: 'bruno' } },
+  ].map(row => ({ ...row, role: 'Emp.Mesa', hourlyRate: 8, plannedCheckIn: '10:00', plannedCheckOut: '18:00',
+    status: 'confirmed', clientSynced: true, isDriver: row.id === 1,
+    checkIn: '10:03', checkOut: '18:07', validationStatus: 'validated', paymentStatus: 'paid',
+    totalPay: 64, advancePayments: [{ id: row.id, amount: 10 }] }));
+  const source = service({ requiredRoles: [{ role: 'Emp.Mesa', qty: 6, agreedRate: 12 }], assignments });
+  const before = structuredClone(source), draft = createServiceTeamDraft(source);
+  assert.deepEqual(draft.rows.map(row => row.id || ''), [2, 3, 4, 1, '', '']);
+  assert.equal(draft.savedKey, teamDraftKey(draft));
+  assert.equal(buildServiceTeamSavePlan(source, draft.rows, draft.roles).changed, false, 'sorting alone must not trigger API updates');
+  for (const original of assignments) {
+    const row = draft.rows.find(row => row.id === original.id);
+    for (const field of ['checkIn', 'checkOut', 'validationStatus', 'paymentStatus', 'totalPay', 'clientSynced', 'isDriver', 'advancePayments']) {
+      assert.deepEqual(row[field], original[field]);
+    }
+  }
+  assert.deepEqual(source, before);
+});
+
+test('sorting stays inside displayed day/function groups and unsaved edits keep their positions', () => {
+  const source = service({ isContinuous: true, endDate: '2026-10-21', requiredRoles: [
+    { role: 'Bar', qty: 2, day: '2026-10-20', order: 0 },
+    { role: 'Emp.Mesa', qty: 2, day: '2026-10-20', order: 1 },
+    { role: 'Emp.Mesa', qty: 2, day: '2026-10-21', order: 0 },
+  ], assignments: [
+    { id: 1, collaboratorId: 1, collaborator: { name: 'Zita' }, role: 'Bar', assignmentDate: '2026-10-20' },
+    { id: 2, collaboratorId: 2, collaborator: { name: 'Ana' }, role: 'Bar', assignmentDate: '2026-10-20' },
+    { id: 3, collaboratorId: 3, collaborator: { name: 'Zulmira' }, role: 'Emp.Mesa', assignmentDate: '2026-10-20' },
+    { id: 4, collaboratorId: 4, collaborator: { name: 'Bruno' }, role: 'Emp.Mesa', assignmentDate: '2026-10-20' },
+    { id: 5, collaboratorId: 5, collaborator: { name: 'Zeca' }, role: 'Emp.Mesa', assignmentDate: '2026-10-21' },
+    { id: 6, collaboratorId: 6, collaborator: { name: 'Álvaro' }, role: 'Emp.Mesa', assignmentDate: '2026-10-21' },
+  ] });
+  const saved = createServiceTeamDraft(source);
+  const groups = groupAssignmentsByRole(saved.rows, { ...source, requiredRoles: saved.roles }, '2026-10-20');
+  assert.deepEqual(groups.map(group => group.role), ['Bar', 'Emp.Mesa']);
+  assert.deepEqual(groups.map(group => group.rows.map(row => row.id)), [[2, 1], [4, 3]]);
+  assert.deepEqual(groupAssignmentsByRole(saved.rows, source, '2026-10-21')[0].rows.map(row => row.id), [6, 5]);
+  const dirty = { ...saved, rows: saved.rows.map(row => row.id === 1 ? { ...row, collaborator: { name: 'Aida' }, hourlyRate: 9 } : row) };
+  assert.equal(refreshServiceTeamDraft(dirty, { ...source, startTime: '11:00' }), dirty);
+  assert.deepEqual(dirty.rows.map(row => row.id), saved.rows.map(row => row.id), 'typing must not reorder the active editor');
 });

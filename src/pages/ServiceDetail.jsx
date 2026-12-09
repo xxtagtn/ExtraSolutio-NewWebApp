@@ -1247,6 +1247,7 @@ export default function ServiceDetail() {
     }
     const plan = buildServiceTeamSavePlan(service, teamRows, teamRoles);
     if (!plan.changed) {
+      acceptSavedTeam(service);
       setTeamError('');
       toast.info('Sem alterações por guardar.');
       return;
