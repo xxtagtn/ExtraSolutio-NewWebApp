@@ -1,0 +1,35 @@
+.validation-page > .validation-shell { min-width: 0; }
+.validation-stage-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.validation-stage-toolbar > .validation-stage-tabs { flex: 1; }
+
+.validation-consultation-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.validation-consultation-state select { width: 205px; }
+.validation-consultation { min-width: 0; }
+.validation-consultation .validation-history-item { grid-template-columns: minmax(0, 1fr) auto auto; min-width: 0; }
+.validation-consultation .validation-history-cell-content { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.validation-consultation .validation-history-table td { padding: 14px 10px; }
+.validation-consultation .validation-history-table th { white-space: normal; }
+.validation-consultation .badge { max-width: 100%; white-space: normal; }
+.validation-consultation .validation-history-item .badge--warning { color: #fbbf24; }
+.validation-consultation .validation-history-item .badge--success { color: #6ee7b7; }
+.validation-consultation-table td:nth-child(1) { width: 21%; }
+.validation-consultation-table td:nth-child(7) { min-width: 155px; }
+
+@media (max-width: 760px) {
+  .validation-stage-toolbar { display: block; }
+  .validation-stage-toolbar > .validation-stage-tabs { max-width: 100%; }
+  .validation-consultation-state { margin-left: 0; width: 100%; }
+  .validation-consultation-state select { flex: 1; width: auto; min-width: 0; }
+  .validation-consultation .validation-history-item { grid-template-columns: 1fr; }
+  .validation-consultation .validation-history-table .validation-row { border-radius: 8px; }
+  .validation-consultation .validation-history-table .validation-row td { padding: 0; min-width: 0; width: 100%; }
+  .validation-consultation .validation-history-table .validation-row td:nth-child(7)::before { content: 'Entrada vs. previsto'; }
+}

@@ -1,4 +1,6 @@
 import StaffTravelSummary from '../components/StaffTravelSummary.jsx';
+import CollaboratorConsultation from '../components/TimeValidation/CollaboratorConsultation.jsx';
+import { ALL_CONSULTATION_STATES, consultationRowsForStage } from '../utils/timeValidationConsultation.js';
 import {
   AlertTriangle,
   ArrowDown,
@@ -62,6 +64,7 @@ import {
   effectiveRowDateKey,
   filterValidationRowsByCollaborator,
   filterRowsByDateRange,
+  groupValidationRowsByDay,
   matchesValidationClientFilter,
   normalizeTimeInput,
   validationClientFilterKey,
@@ -502,6 +505,7 @@ export default function TimeValidation() {
   const serviceRecords = normalizeServiceRecords(services);
   const [stage, setStage] = useState(TIME_VALIDATION_STAGE.staffPending);
   const [viewMode, setViewMode] = useState('event');
+  const [consultationStage, setConsultationStage] = useState(ALL_CONSULTATION_STATES);
   const [selectedClientId, setSelectedClientId] = useState('all');
   const [selectedEventId, setSelectedEventId] = useState('all');
   const [selectedWorkDateKey, setSelectedWorkDateKey] = useState('all');
@@ -676,7 +680,7 @@ export default function TimeValidation() {
 
   const clientOptions = useMemo(() => {
     const seen = new Map();
-    for (const row of periodRows) {
+    for (const row of allRows) {
       const id = validationClientFilterKey(row.clientFilterIdentity);
       if (seen.has(id)) continue;
       seen.set(id, {
@@ -685,7 +689,7 @@ export default function TimeValidation() {
       });
     }
     return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label, 'pt'));
-  }, [periodRows]);
+  }, [allRows]);
 
   const clientRows = useMemo(
     () => periodRows.filter((row) => (
@@ -711,6 +715,10 @@ export default function TimeValidation() {
   const collaboratorFilteredStageRows = useMemo(
     () => rowsForValidationStage(collaboratorFilteredRows, stage),
     [collaboratorFilteredRows, stage],
+  );
+  const consultationRows = useMemo(
+    () => consultationRowsForStage(collaboratorFilteredRows, consultationStage),
+    [collaboratorFilteredRows, consultationStage],
   );
 
   const eventOptions = useMemo(() => {
@@ -883,15 +891,6 @@ export default function TimeValidation() {
     }
   }, [eventOptions, selectedEventId]);
 
-  useEffect(() => {
-    if (
-      selectedClientId !== 'all'
-      && !clientOptions.some((item) => item.id === selectedClientId)
-    ) {
-      setSelectedClientId('all');
-    }
-  }, [clientOptions, selectedClientId]);
-
   const rows = useMemo(
     () => collaboratorFilteredRows
       .filter((row) => {
@@ -912,33 +911,18 @@ export default function TimeValidation() {
   );
 
   const staffPdfRows = useMemo(
-    () => collaboratorFilteredRows
+    () => (viewMode === 'collaborator' ? consultationRows : collaboratorFilteredRows)
       .filter((row) => {
-        if (!rowMatchesValidationStage(row.workflowStage, stage)) return false;
+        if (viewMode === 'event' && !rowMatchesValidationStage(row.workflowStage, stage)) return false;
         if (viewMode === 'event' && selectedEventId !== 'all' && String(row.event.id) !== selectedEventId) return false;
         if (viewMode === 'event' && selectedWorkDateKey !== 'all' && row.workDateKey !== selectedWorkDateKey) return false;
         return true;
       })
       .map((row) => ({ ...row, staffScheduleHours: staffColumnHours(row.assignment) })),
-    [collaboratorFilteredRows, stage, selectedEventId, selectedWorkDateKey, viewMode],
+    [collaboratorFilteredRows, consultationRows, stage, selectedEventId, selectedWorkDateKey, viewMode],
   );
 
-  const rowGroups = useMemo(() => {
-    const groups = [];
-    for (const row of rows) {
-      const last = groups[groups.length - 1];
-      if (!last || last.key !== row.workDateKey) {
-        groups.push({
-          key: row.workDateKey,
-          label: row.workDateLabel,
-          rows: [row],
-        });
-      } else {
-        last.rows.push(row);
-      }
-    }
-    return groups;
-  }, [rows]);
+  const rowGroups = useMemo(() => groupValidationRowsByDay(rows), [rows]);
 
   const eventCardRows = useMemo(
     () => collaboratorFilteredStageRows.filter((row) => {
@@ -1278,6 +1262,16 @@ export default function TimeValidation() {
     });
   }
 
+  function openConsultationEvent(event) {
+    const eventRows = clientRows.filter((row) => String(row.event.id) === String(event.id));
+    const counts = validationStageCounts(eventRows);
+    const nextStage = eventIsMarkedValidated(event) ? TIME_VALIDATION_STAGE.finalized
+      : counts[TIME_VALIDATION_STAGE.staffPending] > 0 ? TIME_VALIDATION_STAGE.staffPending : TIME_VALIDATION_STAGE.clientPending;
+    setStage(nextStage);
+    showEventRows(event.id);
+    if (nextStage === TIME_VALIDATION_STAGE.finalized) setExpandedFinalizedEventId(String(event.id));
+  }
+
   function generateStaffPdf() {
     if (!staffPdfRows.length) {
       window.alert('Sem horários Staff para gerar PDF com os filtros selecionados.');
@@ -1595,7 +1589,7 @@ export default function TimeValidation() {
     : selectedEventSummary?.dateLabel || periodLabel(periodStart, periodEnd);
   const selectedPanelTone = validationSummaryTone(selectedPanelSummary || {});
   const selectedPanelStatus = validationSummaryLabel(selectedPanelSummary || {});
-  const showPlannedColumn = stage === TIME_VALIDATION_STAGE.staffPending;
+  const showPlannedColumn = true;
   const showClientColumn = stage !== TIME_VALIDATION_STAGE.staffPending;
   const showDifferenceColumn = stage === TIME_VALIDATION_STAGE.clientPending;
   const tableColumnCount = 5
@@ -1613,6 +1607,7 @@ export default function TimeValidation() {
       </div>
 
       <section className="validation-shell">
+        <div className="validation-stage-toolbar">
         <div className="validation-stage-tabs" role="tablist" aria-label="Estado da validação">
           {VALIDATION_STAGE_TABS.map((item) => {
             const StageIcon = item.icon;
@@ -1621,13 +1616,16 @@ export default function TimeValidation() {
                 key={item.value}
                 type="button"
                 role="tab"
-                aria-selected={stage === item.value}
-                className={`validation-stage-tab validation-stage-tab--${item.tone} ${stage === item.value ? 'is-active' : ''}`}
+                aria-selected={(viewMode === 'collaborator' ? consultationStage : stage) === item.value}
+                className={`validation-stage-tab validation-stage-tab--${item.tone} ${(viewMode === 'collaborator' ? consultationStage : stage) === item.value ? 'is-active' : ''}`}
                 onClick={() => {
+                  if (viewMode === 'collaborator') {
+                    setConsultationStage(item.value);
+                    return;
+                  }
                   setStage(item.value);
                   setSelectedEventId('all');
                   setSelectedWorkDateKey('all');
-                  setSelectedCollaboratorId('all');
                 }}
               >
                 <StageIcon size={14} />
@@ -1636,6 +1634,15 @@ export default function TimeValidation() {
               </button>
             );
           })}
+        </div>
+        {viewMode === 'collaborator' ? (
+          <label className="validation-consultation-state">Estado
+            <select className="form-control" aria-label="Estado da consulta" value={consultationStage} onChange={(event) => setConsultationStage(event.target.value)}>
+              <option value={ALL_CONSULTATION_STATES}>Todos os estados</option>
+              {VALIDATION_STAGE_TABS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </label>
+        ) : null}
         </div>
 
         <div className="service-tabs budget-tabs">
@@ -1665,16 +1672,19 @@ export default function TimeValidation() {
         <div className="validation-filters">
           <select
             className="form-control"
+            aria-label="Cliente"
             value={selectedClientId}
             onChange={(event) => {
               setSelectedClientId(event.target.value);
+              setFinalizedPage(1);
               setSelectedEventId('all');
               setSelectedWorkDateKey('all');
-              setSelectedCollaboratorId('all');
             }}
           >
             <option value="all">Todos os clientes</option>
             {clientOptions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            {selectedClientId !== 'all' && !clientOptions.some((item) => item.id === selectedClientId)
+              ? <option value={selectedClientId}>Cliente selecionado (sem registos)</option> : null}
           </select>
           {viewMode === 'event' ? (
             <select
@@ -1689,9 +1699,11 @@ export default function TimeValidation() {
               {eventOptions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
           ) : (
-            <select className="form-control" value={selectedCollaboratorId} onChange={(event) => setSelectedCollaboratorId(event.target.value)}>
+            <select className="form-control" aria-label="Colaborador" value={selectedCollaboratorId} onChange={(event) => setSelectedCollaboratorId(event.target.value)}>
               <option value="all">Todos os colaboradores</option>
               {collaboratorOptions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              {selectedCollaboratorId !== 'all' && !collaboratorOptions.some((item) => item.id === selectedCollaboratorId)
+                ? <option value={selectedCollaboratorId}>{allRows.find((row) => row.collaboratorFilterKey === selectedCollaboratorId)?.collaboratorName || 'Colaborador selecionado'} (sem registos)</option> : null}
             </select>
           )}
           <div className="validation-period-control" aria-label="Período">
@@ -1729,7 +1741,11 @@ export default function TimeValidation() {
         {error ? <p className="notice">{error}</p> : null}
         {loading ? <p className="muted">A carregar...</p> : null}
 
-        {!isFinalizedStage ? (
+        {viewMode === 'collaborator' ? <CollaboratorConsultation rows={consultationRows} loading={loading}
+          filterKey={`${selectedClientId}|${selectedCollaboratorId}|${periodStart}|${periodEnd}|${consultationStage}`}
+          onOpenEvent={openConsultationEvent} /> : null}
+
+        {viewMode === 'event' && !isFinalizedStage ? (
           <div className="validation-workspace">
             <aside className="validation-event-sidebar">
               <div className="validation-sidebar-head">
@@ -2149,7 +2165,7 @@ export default function TimeValidation() {
           </div>
         ) : null}
 
-        {isFinalizedStage ? (
+        {viewMode === 'event' && isFinalizedStage ? (
           <div className="validation-history-list">
             {finalizedPagination.items.map((item) => {
               const eventId = String(item.event.id);

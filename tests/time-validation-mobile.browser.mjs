@@ -194,7 +194,7 @@ try {
       await page.getByLabel('Data inicial', { exact: true }).fill('2026-10-11');
       await page.getByLabel('Data final', { exact: true }).fill('2026-10-11');
       await page.getByRole('button', { name: 'Colaboradores', exact: true }).click();
-      await rows.first().waitFor();
+      await page.locator('.validation-consultation tbody tr').first().waitFor();
       assert.deepEqual(errors, [], 'Collaborator view has no selected event but must render duration summaries safely');
     }
     await f.context.close();

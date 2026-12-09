@@ -316,3 +316,14 @@ export function filterRowsByDateRange(rows, startDate, endDate) {
     return true;
   });
 }
+
+export function groupValidationRowsByDay(rows = []) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = effectiveRowDateKey(row);
+    if (!groups.has(key)) groups.set(key, { key, label: row.workDateLabel || key, rows: [] });
+    groups.get(key).rows.push(row);
+  }
+  return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key))
+    .map((group) => ({ ...group, rows: [...group.rows].sort(compareTimeValidationRows) }));
+}
