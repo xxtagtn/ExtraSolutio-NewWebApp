@@ -228,10 +228,88 @@ try {
     assert.match(await metric('received', 'gross').textContent(), /0,00/);
     assert.match(await metric('outstanding', 'gross').textContent(), /364,08/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+
+    // Amortizations are additional receipts, never replacements of the original signal.
+    let amortized = await fixture({ totalRevenue: 1722, taxAmount: 322, totalCost: 1400, requiredRoles: '[]',
+      externalCosts: JSON.stringify(normalizeExternalCosts([{ id: 'amortization-partner', type: 'Outro', costAmount: 1400, marginPercent: 0, vatType: 'standard_23' }])) });
+    amortized = await apply(amortized, { billingStatus: 'partial70', paidAmount: 980, signaledAmount: 980, signaledAt: new Date('2026-10-16') });
+    const originalSignal = readClientPaymentRecord(amortized.clientPaymentRecord).entries[0];
+    await page.goto(`${base}/services/${amortized.id}?tab=costs`); await card.waitFor();
+    await card.getByRole('button', { name: 'Registar recebimento', exact: true }).click();
+    await receive.getByLabel('Tipo de recebimento').selectOption('amortization');
+    const amortization = page.getByRole('dialog', { name: 'Registar amortização', exact: true });
+    assert.equal(await amortization.getByLabel('Valor da amortização').inputValue(), '');
+    const beforeCancel = writes;
+    await amortization.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    assert.equal(writes, beforeCancel);
+    for (const [index, amount, date, paid, balance] of [
+      [0, '200,00', '2026-10-17', 1180, 542],
+      [1, '300,00', '2026-10-18', 1480, 242],
+      [2, '242,00', '2026-10-19', 1722, 0],
+    ]) {
+      await card.getByRole('button', { name: 'Registar recebimento', exact: true }).click();
+      if (!index) await receive.getByLabel('Tipo de recebimento').selectOption('amortization');
+      else await additional.getByLabel('Tipo de recebimento').selectOption('amortization');
+      await amortization.getByLabel('Valor da amortização').fill(amount);
+      await amortization.getByLabel('Data do novo recebimento').fill(date);
+      if (!index) await amortization.screenshot({ path: `${output}/amortization-${width}.png` });
+      const previousWrites = writes;
+      await amortization.getByRole('button', { name: 'Registar recebimento', exact: true }).evaluate((button) => { button.click(); button.click(); });
+      await amortization.waitFor({ state: 'detached' });
+      assert.equal(writes, previousWrites + 1);
+      const saved = await db.event.findUnique({ where: { id: amortized.id } });
+      assert.equal(Number(saved.signaledAmount), 980);
+      assert.equal(Number(saved.paidAmount), paid);
+      assert.equal(saved.billingStatus, balance ? 'partial70' : 'paid');
+      const entries = readClientPaymentRecord(saved.clientPaymentRecord).entries;
+      assert.deepEqual(entries[0], originalSignal);
+      assert.equal(entries.length, index + 2);
+      assert.equal(entries.at(-1).type, 'amortization');
+      assert.equal(entries.at(-1).amount, Number(amount.replace(',', '.')));
+      assert.equal(receiptMovements(saved.clientPaymentRecord).total, paid);
+      assert.equal(receiptMovements(saved.clientPaymentRecord).reliable, true);
+    }
+    await page.reload(); await page.getByRole('button', { name: 'Custos', exact: true }).click(); await card.waitFor();
+    await card.locator('.payment-overview-receipts > summary').click();
+    assert.equal(await rows.filter({ hasText: 'Amortização' }).count(), 3);
+    assert.equal(await rows.filter({ hasText: 'Sinalização' }).count(), 1);
+    assert.match(await metric('outstanding', 'gross').textContent(), /0,00/);
+
+    let finalEvent = await fixture({ totalRevenue: 1252.14, taxAmount: 234.14, totalCost: 1018, requiredRoles: '[]',
+      externalCosts: JSON.stringify(normalizeExternalCosts([{ id: 'final-partner', type: 'Outro', costAmount: 1018, marginPercent: 0, vatType: 'standard_23' }])) });
+    finalEvent = await apply(finalEvent, { billingStatus: 'partial70', paidAmount: 100, signaledAmount: 100, signaledAt: new Date('2026-10-16') });
+    const amortizationPatch = { paidAmount: 300, billingPaymentDate: new Date('2026-10-17') };
+    finalEvent = await db.event.update({ where: { id: finalEvent.id }, data: {
+      ...amortizationPatch, ...clientPaymentRecordPatch(finalEvent, amortizationPatch, { type: 'amortization' }),
+    } });
+    const previousEntries = readClientPaymentRecord(finalEvent.clientPaymentRecord).entries;
+    await page.goto(`${base}/services/${finalEvent.id}?tab=costs`); await card.waitFor();
+    await card.getByRole('button', { name: 'Registar recebimento', exact: true }).click();
+    await additional.getByLabel('Tipo de recebimento').selectOption({ label: 'Pagamento final' });
+    const finalReceipt = page.getByRole('dialog', { name: 'Registar pagamento final', exact: true });
+    assert.equal(await finalReceipt.getByLabel('Valor do pagamento final').inputValue(), '952,14');
+    assert.equal(await finalReceipt.getByLabel('Valor do pagamento final').isEditable(), false);
+    await finalReceipt.getByLabel('Data do novo recebimento').fill('2026-10-18');
+    await finalReceipt.screenshot({ path: `${output}/final-after-amortization-${width}.png` });
+    const beforeFinal = writes;
+    await finalReceipt.getByRole('button', { name: 'Registar recebimento', exact: true }).evaluate((button) => { button.click(); button.click(); });
+    await finalReceipt.waitFor({ state: 'detached' });
+    assert.equal(writes, beforeFinal + 1);
+    const settled = await db.event.findUnique({ where: { id: finalEvent.id } });
+    assert.equal(settled.billingStatus, 'paid');
+    assert.equal(Number(settled.paidAmount), 1252.14); assert.equal(Number(settled.signaledAmount), 100);
+    assert.deepEqual(readClientPaymentRecord(settled.clientPaymentRecord).entries.slice(0, 2), previousEntries);
+    assert.equal(readClientPaymentRecord(settled.clientPaymentRecord).entries.at(-1).type, 'remaining');
+    assert.equal(readClientPaymentRecord(settled.clientPaymentRecord).entries.at(-1).amount, 952.14);
+    assert.match(await metric('outstanding', 'gross').textContent(), /0,00/);
+    await page.unrouteAll({ behavior: 'wait' });
     await context.close(); console.log(`Independent edit/reverse/delete, audit, cash balance and selected mixed VAT passed at ${width}px.`);
   }
   assert.deepEqual(errors, []);
 } finally {
+  for (const context of browser?.contexts() || []) {
+    for (const page of context.pages()) await page.unrouteAll({ behavior: 'wait' });
+  }
   await browser?.close(); if (server) await new Promise((done) => server.close(done));
   await prisma?.$disconnect(); await db.$disconnect(); rmSync(database, { force: true }); rmdirSync(directory);
 }

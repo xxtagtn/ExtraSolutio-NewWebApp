@@ -1,6 +1,6 @@
 import { readClientPaymentRecord } from './clientPaymentRecord.js';
 
-export const receiptTypeLabels = { signal: 'Sinalização', remaining: 'Restante recebido', adjustment: 'Acerto final' };
+export const receiptTypeLabels = { signal: 'Sinalização', amortization: 'Amortização', remaining: 'Restante recebido', adjustment: 'Acerto final' };
 const cents = (value) => Math.round(Number(value || 0) * 100);
 
 // Old entries are deltas. Linked corrections project their current movement without rewriting the journal.

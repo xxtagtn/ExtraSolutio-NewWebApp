@@ -537,6 +537,42 @@ async function advanceHours(event, { firstIn = '10:00', secondOut = '16:00', cli
   return request(`/services/${event.id}`);
 }
 
+test('final receipt after amortization leaves operations open and later extra Staff hours create only a new outstanding difference', async () => {
+  const { event, initialTotal } = await advanceFixture({ settle: false });
+  let saved = await request(`/services/${event.id}/client-payment/receive-additional`, 'POST', {
+    type: 'amortization', updatedAt: event.updatedAt, amount: 100, receivedAt: '2026-11-07',
+    revision: readClientPaymentRecord(event.clientPaymentRecord).entries.length,
+  });
+  saved = await request(`/services/${event.id}/client-payment/receive-additional`, 'POST', {
+    type: 'remaining', updatedAt: saved.updatedAt, amount: clientPaymentSummary(saved).outstanding, receivedAt: '2026-11-08',
+    revision: readClientPaymentRecord(saved.clientPaymentRecord).entries.length,
+  });
+  const paidRecord = readClientPaymentRecord(saved.clientPaymentRecord);
+  assert.deepEqual(paidRecord.entries.map(({ type }) => type), ['signal', 'amortization', 'remaining']);
+  assert.equal(clientPaymentSummary(saved).received, initialTotal);
+  assert.equal(clientPaymentSummary(saved).outstanding, 0);
+  assert.notEqual(saved.status, 'finalized', 'payment must not validate or close Staff operations');
+  assert.equal(await db.invoice.count({ where: { eventId: event.id } }), 0);
+  saved = await advanceHours(saved, { firstIn: '09:30', secondOut: '16:30', validated: true });
+  assert.equal(Number(saved.totalRevenue), initialTotal + 30);
+  assert.equal(clientPaymentSummary(saved).received, initialTotal);
+  assert.equal(clientPaymentSummary(saved).outstanding, 30);
+  assert.equal(saved.clientFinance.payment.outstanding, 30);
+  assert.equal(Number(saved.signaledAmount), 690.52);
+  assert.equal(saved.billingPaymentDate.slice(0, 10), '2026-11-08');
+  assert.deepEqual(readClientPaymentRecord(saved.clientPaymentRecord), paidRecord);
+  assert.deepEqual(saved.assignments.map(({ hourlyRate }) => Number(hourlyRate)), [8, 8, 8]);
+  const received = await request(`/services/${event.id}/client-payment/receive-additional`, 'POST', {
+    updatedAt: saved.updatedAt, amount: 30, receivedAt: '2026-11-16', type: 'adjustment',
+    revision: paidRecord.entries.length,
+  });
+  assert.equal(clientPaymentSummary(received).received, initialTotal + 30);
+  assert.equal(clientPaymentSummary(received).outstanding, 0);
+  const entries = readClientPaymentRecord(received.clientPaymentRecord).entries;
+  assert.deepEqual(entries.slice(0, 3), paidRecord.entries);
+  assert.equal(entries.at(-1).type, 'adjustment'); assert.equal(entries.at(-1).amount, 30);
+});
+
 test('advance payment: 20 requested scenarios keep execution, receipts and final invoicing independent', async (t) => {
   await t.test('1 only 70% received leaves the actual remainder outstanding', async () => {
     const { event, reference } = await advanceFixture({ settle: false });

@@ -1012,3 +1012,95 @@ test('additional receipt rejects invalid values, stale data and unauthorized use
   await assert.rejects(receiveAdditionalClientPayment(failing, event.id, { updatedAt: event.updatedAt, amount: 30, receivedAt: '2026-10-16' }), /additional rollback/);
   assert.deepEqual(await stored(event.id), before);
 });
+
+test('successive amortizations append independent receipts, preserve the original signal and settle only the exact balance', async () => {
+  let event = await fixture({ totalRevenue: 1722, taxAmount: 322, paidAmount: 980, signaledAmount: 980 });
+  const before = await stored(event.id), other = await fixture(), otherBefore = await stored(other.id);
+  let previousEntries = [];
+  for (const [amount, receivedAt, received, outstanding] of [
+    [200, '2026-10-10', 1180, 542], [300, '2026-10-11', 1480, 242], [242, '2026-10-12', 1722, 0],
+  ]) {
+    const response = await financeRequest(event, 'receive-additional', { type: 'amortization', amount, receivedAt });
+    assert.equal(response.status, 200, await response.clone().text());
+    event = await stored(event.id);
+    assert.equal(Number(event.signaledAmount), 980);
+    assert.equal(event.signaledAt.toISOString().slice(0, 10), '2026-10-09');
+    assert.equal(Number(event.paidAmount), received);
+    assert.equal(event.billingStatus, outstanding ? 'partial70' : 'paid');
+    assert.equal(clientPaymentSummary(event).outstanding, outstanding);
+    assert.equal(clientFinancialState(event).received, received);
+    const entries = readClientPaymentRecord(event.clientPaymentRecord).entries;
+    assert.deepEqual(entries.slice(0, previousEntries.length), previousEntries);
+    assert.equal(entries[0].type, 'signal'); assert.equal(entries[0].amount, 980);
+    assert.equal(entries.at(-1).type, 'amortization'); assert.equal(entries.at(-1).amount, amount);
+    assert.equal(entries.at(-1).receivedAt, receivedAt);
+    const projection = receiptMovements(event.clientPaymentRecord);
+    assert.equal(projection.reliable, true); assert.equal(projection.total, received);
+    previousEntries = structuredClone(entries);
+    assert.deepEqual(invariant(event), invariant(before));
+  }
+  assert.deepEqual(await stored(other.id), otherBefore);
+});
+
+test('amortization works without a signal and individual reversals preserve the remaining movements', async () => {
+  let event = await fixture({ paidAmount: 0, signaledAmount: 0, signaledAt: null, billingStatus: 'pending' });
+  const response = await financeRequest(event, 'receive', { type: 'amortization', amount: 50, receivedAt: '2026-10-10' });
+  assert.equal(response.status, 200, await response.clone().text());
+  event = await stored(event.id);
+  assert.equal(Number(event.signaledAmount), 0);
+  assert.equal(clientPaymentSummary(event).received, 50);
+  const first = readClientPaymentRecord(event.clientPaymentRecord).entries[0];
+  assert.equal(first.type, 'amortization');
+  const second = await financeRequest(event, 'receive-additional', { type: 'amortization', amount: 30, receivedAt: '2026-10-11' });
+  assert.equal(second.status, 200);
+  event = await stored(event.id);
+  const reversed = await changeClientReceipt(db, event.id, first.id, { action: 'reverse', updatedAt: event.updatedAt,
+    revision: readClientPaymentRecord(event.clientPaymentRecord).entries.length, confirmedAmount: 50 }, { name: 'QA' });
+  assert.equal(Number(reversed.signaledAmount), 0); assert.equal(Number(reversed.paidAmount), 30);
+  assert.equal(clientPaymentSummary(reversed).outstanding, 222);
+  assert.deepEqual(readClientPaymentRecord(reversed.clientPaymentRecord).entries[0], first);
+  assert.equal(receiptMovements(reversed.clientPaymentRecord).reliable, true);
+});
+
+test('amortization rejects excess, invalid dates, stale submissions, issued invoices and unauthorized callers without losing the signal', async () => {
+  let event = await fixture({ totalRevenue: 1722, taxAmount: 322, paidAmount: 980, signaledAmount: 980 });
+  const before = await stored(event.id);
+  for (const patch of [{ amount: 0 }, { amount: -1 }, { amount: 742.01 }, { receivedAt: '' }, { receivedAt: '2026-02-30' }, { receivedAt: '2026-10-08' }]) {
+    const response = await financeRequest(event, 'receive-additional', { type: 'amortization', amount: 200, receivedAt: '2026-10-10', ...patch });
+    assert.equal(response.status, 422); assert.deepEqual(await stored(event.id), before);
+  }
+  assert.equal((await financeRequest(event, 'receive-additional', { type: 'amortization', amount: 200, receivedAt: '2026-10-10' }, { 'Content-Type': 'application/json' })).status, 401);
+  assert.deepEqual(await stored(event.id), before);
+  const original = event;
+  assert.equal((await financeRequest(event, 'receive-additional', { type: 'amortization', amount: 200, receivedAt: '2026-10-10' })).status, 200);
+  event = await stored(event.id);
+  assert.equal((await financeRequest(original, 'receive-additional', { type: 'amortization', amount: 200, receivedAt: '2026-10-10' })).status, 409);
+  assert.deepEqual(await stored(event.id), event);
+  await db.invoice.create({ data: { number: `AMORTIZATION-${event.id}`, clientId: client.id, eventId: event.id, status: 'issued', total: 1722 } });
+  assert.equal((await financeRequest(event, 'receive-additional', { type: 'amortization', amount: 100, receivedAt: '2026-10-11' })).status, 409);
+  assert.deepEqual(await stored(event.id), event);
+});
+
+test('final receipt after an amortization settles only the remaining 952.14 and preserves the original 100 signal and 200 amortization', async () => {
+  let event = await fixture({ totalRevenue: 1252.14, taxAmount: 234.14, signaledAmount: 100, paidAmount: 100 });
+  const before = await stored(event.id);
+  const amortization = await financeRequest(event, 'receive-additional', { type: 'amortization', amount: 200, receivedAt: '2026-10-10' });
+  assert.equal(amortization.status, 200);
+  event = await stored(event.id);
+  const previousEntries = readClientPaymentRecord(event.clientPaymentRecord).entries;
+  assert.equal(clientPaymentSummary(event).outstanding, 952.14);
+  const response = await financeRequest(event, 'receive-additional', { type: 'remaining', amount: '952,14', receivedAt: '2026-10-11' });
+  assert.equal(response.status, 200, await response.clone().text());
+  const saved = await stored(event.id);
+  assert.equal(saved.billingStatus, 'paid');
+  assert.equal(Number(saved.paidAmount), 1252.14); assert.equal(Number(saved.signaledAmount), 100);
+  assert.equal(clientPaymentSummary(saved).outstanding, 0);
+  const entries = readClientPaymentRecord(saved.clientPaymentRecord).entries;
+  assert.deepEqual(entries.slice(0, 2), previousEntries);
+  assert.deepEqual(entries.map(({ type, amount }) => [type, amount]), [['signal', 100], ['amortization', 200], ['remaining', 952.14]]);
+  assert.equal(receiptMovements(saved.clientPaymentRecord).total, 1252.14);
+  assert.equal(receiptMovements(saved.clientPaymentRecord).reliable, true);
+  assert.deepEqual(invariant(saved), invariant(before));
+  assert.equal((await financeRequest(event, 'receive-additional', { type: 'remaining', amount: 952.14, receivedAt: '2026-10-11' })).status, 409);
+  assert.deepEqual(await stored(event.id), saved);
+});

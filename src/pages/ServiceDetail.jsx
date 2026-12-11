@@ -410,8 +410,9 @@ export default function ServiceDetail() {
     });
     return counts;
   }, [currentDayAssignedRows, validWorkLocationIds]);
+  const teamWorkLocationsEnabled = Boolean(service?.workLocationsEnabled);
   const visibleAssignmentGroups = useMemo(() => {
-    if (!service?.workLocationsEnabled || workLocationFilter === 'all') return assignmentGroups;
+    if (!teamWorkLocationsEnabled || workLocationFilter === 'all') return assignmentGroups;
     return assignmentGroups
       .map((group) => ({
         ...group,
@@ -422,7 +423,7 @@ export default function ServiceDetail() {
         )),
       }))
       .filter((group) => group.rows.length);
-  }, [assignmentGroups, service?.workLocationsEnabled, validWorkLocationIds, workLocationFilter]);
+  }, [assignmentGroups, teamWorkLocationsEnabled, validWorkLocationIds, workLocationFilter]);
   const teamTotals = useMemo(() => {
     const rows = assignmentGroups.flatMap((group) => group.rows);
     const assignedRows = rows.filter((row) => row.collaboratorId && !releasedTeamSlot(row));
@@ -567,13 +568,19 @@ export default function ServiceDetail() {
     setBillingError('');
   }
 
+  function openAdditionalClientPayment(type = 'adjustment') {
+    setPaymentEditor(null);
+    setAdditionalPaymentError('');
+    setReceiptAllocation({ enabled: false, amounts: {} });
+    setAdditionalPayment({ type, amount: type === 'amortization' ? '' : String(recordedClientPayment.outstanding).replace('.', ','),
+      receivedAt: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
+      updatedAt: service.updatedAt, revision: paymentRecord?.entries.length || 0 });
+  }
+
   function registerClientReceipt() {
     setReceiptAllocation({ enabled: false, amounts: {} });
     if (hasPriorSettlement) {
-      setAdditionalPaymentError('');
-      setAdditionalPayment({ amount: String(recordedClientPayment.outstanding).replace('.', ','),
-        receivedAt: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
-        updatedAt: service.updatedAt });
+      openAdditionalClientPayment();
     } else openPaymentEditor('receipt');
   }
 
@@ -2354,9 +2361,13 @@ export default function ServiceDetail() {
                 <p className="payment-editor-balance">Total: <strong>{money.format(clientPaymentTotal)}</strong> · Por receber: <strong>{money.format(recordedClientPayment.outstanding)}</strong></p>
                 <div className="service-detail-payment-grid">
                   <label>{paymentEditor === 'receipt' ? 'Tipo de recebimento' : 'Estado do pagamento'}
-                    <select value={billingDraft.billingStatus} disabled={savingBilling || (paymentEditor === 'settings' && receiptsManaged)} onChange={(event) => updateBillingDraft({ billingStatus: event.target.value })}>
+                    <select value={billingDraft.billingStatus} disabled={savingBilling || (paymentEditor === 'settings' && receiptsManaged)} onChange={(event) => {
+                      if (paymentEditor === 'receipt' && event.target.value === 'amortization') openAdditionalClientPayment('amortization');
+                      else updateBillingDraft({ billingStatus: event.target.value });
+                    }}>
                       {paymentEditor === 'settings' ? <option value="pending">Pendente</option> : null}
                       <option value="partial70">Sinalização</option>
+                      {paymentEditor === 'receipt' ? <option value="amortization">Amortização</option> : null}
                       {paymentEditor === 'settings' ? <option value="invoiced">Faturado</option> : null}
                       <option value="paid">{paymentEditor === 'receipt' ? recordedClientPayment.signal > 0 ? 'Pagamento restante' : 'Pagamento integral' : clientRemainingAmount > 0 ? 'Recebido antecipadamente' : paymentAssessment.assessed ? 'Pago' : 'Previsto totalmente recebido'}</option>
                     </select>
@@ -2371,9 +2382,9 @@ export default function ServiceDetail() {
                   {paymentEditor === 'settings' || billingDraft.billingStatus === 'partial70' ? <label>Data prevista do restante pagamento
                     <input type="date" value={billingDraft.remainingPaymentDate} disabled={savingBilling} onChange={(event) => updateBillingDraft({ remainingPaymentDate: event.target.value })} /></label> : null}
                   {billingDraft.billingStatus === 'paid' ? <>
-                    <label>{signalAmount > 0 ? paymentRecord?.entries.some((entry) => entry.type === 'adjustment') ? 'Recebido após sinalização' : 'Valor restante recebido' : 'Valor recebido'}
+                    <label>{signalAmount > 0 ? paymentRecord?.entries.some((entry) => ['adjustment', 'amortization'].includes(entry.type)) ? 'Recebido após sinalização' : 'Valor restante recebido' : 'Valor recebido'}
                       <input inputMode="decimal" value={billingDraft.remainingReceived} disabled={savingBilling} readOnly={paymentEditor === 'settings' && receiptsManaged} placeholder="Ex: 94,50" onChange={(event) => updateBillingDraft({ remainingReceived: event.target.value })} /></label>
-                    <label>{paymentRecord?.entries.some((entry) => entry.type === 'adjustment') ? 'Data do último recebimento' : 'Data efetiva do recebimento'}
+                    <label>{paymentRecord?.entries.some((entry) => ['adjustment', 'amortization'].includes(entry.type)) ? 'Data do último recebimento' : 'Data efetiva do recebimento'}
                       <input type="date" value={billingDraft.billingPaymentDate} disabled={savingBilling} readOnly={paymentEditor === 'settings' && receiptsManaged} onChange={(event) => updateBillingDraft({ billingPaymentDate: event.target.value })} /></label>
                     {paymentEditor === 'settings' ? <label>Total recebido<input value={money.format(clientPaidAmount)} readOnly /></label> : null}
                   </> : null}
@@ -2492,13 +2503,24 @@ export default function ServiceDetail() {
           </button>
         </div>
       </Modal>}
-      {additionalPayment ? <Modal title="Registar pagamento adicional" onClose={() => { if (!savingBilling) setAdditionalPayment(null); }} preventFocusScroll>
+      {additionalPayment ? <Modal title={additionalPayment.type === 'remaining' ? 'Registar pagamento final' : additionalPayment.type === 'amortization' ? 'Registar amortização' : 'Registar pagamento adicional'} onClose={() => { if (!savingBilling) setAdditionalPayment(null); }} preventFocusScroll>
         <form className="event-additional-payment-form" onSubmit={saveAdditionalClientPayment}>
           <p>Já recebido: <strong>{money.format(recordedClientPayment.received)}</strong>. Em falta: <strong>{money.format(recordedClientPayment.outstanding)}</strong>.</p>
           {additionalBreakdown ? <ClientPaymentAdjustment breakdown={additionalBreakdown} /> : null}
           <ClientReceiptAllocation snapshot={receiptSalesSnapshot} value={receiptAllocation} onChange={setReceiptAllocation} disabled={savingBilling} />
           <div className="form-grid">
-            <label>Valor adicional recebido<input inputMode="decimal" value={additionalPayment.amount} disabled={savingBilling}
+            <label>Tipo de recebimento<select value={additionalPayment.type} disabled={savingBilling}
+              onChange={(event) => {
+                const type = event.target.value;
+                setAdditionalPayment({ ...additionalPayment, type,
+                  ...(type === 'remaining' ? { amount: String(recordedClientPayment.outstanding).replace('.', ',') } : {}) });
+                setAdditionalPaymentError('');
+              }}>
+              <option value="adjustment">Pagamento adicional</option>
+              <option value="amortization">Amortização</option>
+              <option value="remaining">Pagamento final</option>
+            </select></label>
+            <label>{additionalPayment.type === 'remaining' ? 'Valor do pagamento final' : additionalPayment.type === 'amortization' ? 'Valor da amortização' : 'Valor adicional recebido'}<input inputMode="decimal" value={additionalPayment.amount} disabled={savingBilling} readOnly={additionalPayment.type === 'remaining'}
               onChange={(event) => setAdditionalPayment({ ...additionalPayment, amount: event.target.value })} /></label>
             <label>Data do novo recebimento<input type="date" value={additionalPayment.receivedAt} disabled={savingBilling}
               onChange={(event) => setAdditionalPayment({ ...additionalPayment, receivedAt: event.target.value })} /></label>
