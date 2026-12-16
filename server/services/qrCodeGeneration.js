@@ -1,4 +1,5 @@
 import { generateQrToken, qrUsageWindow } from '../utils/qrCheckins.js';
+import { isInactiveAssignmentStatus } from '../../shared/assignmentStatus.js';
 
 export async function ensureAssignmentQr(db, assignmentOrId) {
   const id = typeof assignmentOrId === 'object' ? assignmentOrId?.id : assignmentOrId;
@@ -6,7 +7,7 @@ export async function ensureAssignmentQr(db, assignmentOrId) {
   const assignment = typeof assignmentOrId === 'object' && assignmentOrId?.event && assignmentOrId?.collaborator
     ? assignmentOrId
     : await db.eventAssignment.findUnique({ where: { id }, include: { event: true, collaborator: true, qrCheckCode: true } });
-  if (!assignment?.collaboratorId || !assignment.eventId || String(assignment.status || '').toLowerCase() === 'cancelled') return null;
+  if (!assignment?.collaboratorId || !assignment.eventId || isInactiveAssignmentStatus(assignment.status)) return null;
   const event = assignment.event || await db.event.findUnique({ where: { id: assignment.eventId } });
   if (!event) return null;
   const { expiresAt } = qrUsageWindow({ event, assignment });

@@ -1,5 +1,8 @@
 ﻿import { ChevronDown, ChevronRight, LayoutTemplate, Plus, Save, Trash2, Users } from 'lucide-react';
 import { CarFront, CheckCircle2, Search, X } from 'lucide-react';
+import AssignmentStatusSelect from '../components/Services/AssignmentStatusSelect.jsx';
+import { effectiveFinancialRoleRequirements } from '../utils/serviceRequirements.js';
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Badge from '../components/UI/Badge.jsx';
@@ -144,15 +147,7 @@ const paymentTermLabels = {
   custom: 'Personalizado',
 };
 
-const assignmentStatusOptions = [
-  { value: 'confirmed', label: 'Confirmado' },
-  { value: 'pending_confirmation', label: 'Aguardar Confirmação' },
-  { value: 'missed_justified', label: 'Faltou c/Justificação' },
-  { value: 'missed_unjustified', label: 'Faltou s/Justificação' },
-  { value: 'cancelled', label: 'Cancelado' },
-];
-
-const nonBillableStatuses = new Set(['missed_justified', 'missed_unjustified', 'cancelled']);
+const nonBillableStatuses = new Set(NON_BILLABLE_ASSIGNMENT_STATUS_CODES);
 
 function emptyTravelCar(index = 0) {
   return {
@@ -440,6 +435,7 @@ function toForm(row) {
         amount: formatMoneyInline(advance.amount),
       })),
       status: normalizeAssignmentStatus(item.status),
+      statusReason: item.statusReason ?? null,
     };
   });
   const draftAssignments = normalizeAssignmentDrafts(row.assignmentDrafts).map((item) => ({
@@ -449,6 +445,7 @@ function toForm(row) {
     plannedCheckOut: item.plannedCheckOut,
     hourlyRate: item.hourlyRate,
     validationNotes: item.validationNotes,
+    ...(item.statusReason !== undefined ? { statusReason: item.statusReason } : {}),
     clientSynced: item.clientSynced,
     isDriver: item.isDriver,
     status: normalizeAssignmentStatus(item.status),
@@ -725,7 +722,7 @@ export default function Services() {
   }, []);
 
   const financials = useMemo(() => {
-    const expectedRevenueByRoles = getRoleForecast(form.requiredRoles, {
+    const expectedRevenueByRoles = getRoleForecast(effectiveFinancialRoleRequirements(form), {
       startTime: form.startTime,
       endTime: form.endTime,
       minimumHours: minimumHoursSnapshot,
@@ -771,7 +768,8 @@ export default function Services() {
       realHours += realClientHours;
       billableHours += clientHours;
     }
-    const hasAssignments = assignments.length > 0;
+    const hasAssignments = assignments.some((assignment) => !nonBillableStatuses.has(normalizeAssignmentStatus(assignment.status)));
+    const excludedOnly = assignments.length > 0 && !hasAssignments;
     const revenueWithoutTravel = hasAssignments ? totalRevenue : expectedRevenueByRoles;
     const expectedWithoutTravel = hasAssignments ? expectedRevenue : expectedRevenueByRoles;
     const expectedOwnRevenue = expectedWithoutTravel + travelExpenseAmount;
@@ -793,12 +791,12 @@ export default function Services() {
     const resolvedTotalRevenue = resolveEventRevenue({
       calculatedTotalRevenue,
       calculatedExpectedRevenue,
-      storedTotalRevenue: form._financialConfigurationChanged ? 0 : form.totalRevenue,
+      storedTotalRevenue: form._financialConfigurationChanged || excludedOnly ? 0 : form.totalRevenue,
     });
     const resolvedExpectedRevenue = resolveEventRevenue({
       calculatedTotalRevenue: calculatedExpectedRevenue,
       calculatedExpectedRevenue,
-      storedTotalRevenue: form._financialConfigurationChanged ? 0 : form.totalRevenue,
+      storedTotalRevenue: form._financialConfigurationChanged || excludedOnly ? 0 : form.totalRevenue,
     });
     const staffCost = Number(totalCost.toFixed(2));
     const operationalExpenses = Number(externalTotals.costAmount.toFixed(2));
@@ -1594,6 +1592,7 @@ export default function Services() {
           isDriver: Boolean(item.isDriver),
           advancePayments: item.advancePayments || [],
           status: item.status || 'pending_confirmation',
+          ...(item.statusReason !== undefined ? { statusReason: item.statusReason } : {}),
         };
         if (item.id) {
           const changes = assignmentUpdateChanges(body, originalAssignmentsById.get(String(item.id)));
@@ -2571,9 +2570,7 @@ export default function Services() {
                                     }}
                                     onBlur={(event) => updateAssignment(assignment.index, { hourlyRate: formatMoneyInline(event.target.value) })}
                                   />
-                                  <select className={`service-status-select service-status-select--${assignment.status || 'pending_confirmation'}`} value={assignment.status || 'pending_confirmation'} onChange={(event) => updateAssignment(assignment.index, { status: event.target.value })}>
-                                    {assignmentStatusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                                  </select>
+                                  <AssignmentStatusSelect assignment={assignment} onChange={(patch) => updateAssignment(assignment.index, patch)} />
                                   <button
                                     type="button"
                                     className={`service-advance-toggle ${combinedAdvanceTotal > 0 ? 'service-advance-toggle--active' : ''}`}

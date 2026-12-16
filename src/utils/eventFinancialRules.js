@@ -5,7 +5,8 @@ import {
   activeEventRequiredRoles,
 } from './eventCancelledDays.js';
 
-export const NON_BILLABLE_EVENT_STATUSES = new Set(['missed_justified', 'missed_unjustified', 'cancelled']);
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+export const NON_BILLABLE_EVENT_STATUSES = new Set(NON_BILLABLE_ASSIGNMENT_STATUS_CODES);
 
 export function isBillableEventAssignment(assignment = {}) {
   return !NON_BILLABLE_EVENT_STATUSES.has(

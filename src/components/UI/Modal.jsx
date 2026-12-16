@@ -34,6 +34,8 @@ export default function Modal({ title, children, onClose, size = 'default', stab
 
   useEffect(() => {
     function onKeyDown(event) {
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if (dialogs.length && dialogs[dialogs.length - 1] !== dialogRef.current) return;
       if (event.key === 'Escape') {
         event.stopPropagation();
         onClose?.();

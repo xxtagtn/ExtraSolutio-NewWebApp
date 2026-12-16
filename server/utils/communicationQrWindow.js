@@ -1,5 +1,6 @@
 import { eventDayKey } from '../../src/utils/eventCancelledDays.js';
 import { eventStartInstant } from './eventTime.js';
+import { INACTIVE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -53,7 +54,7 @@ export function communicationQrCandidateWhere({ now = new Date(), timeZone = pro
   // the calendar margin covers overnight shifts and daylight-saving transitions.
   const range = { gte: new Date(`${nextDay(day, -3)}T00:00:00Z`), lt: new Date(`${nextDay(day, 3)}T00:00:00Z`) };
   return {
-    status: { not: 'cancelled' },
+    status: { notIn: INACTIVE_ASSIGNMENT_STATUS_CODES },
     OR: [
       { assignmentDate: range },
       { assignmentDate: null, event: { date: range } },

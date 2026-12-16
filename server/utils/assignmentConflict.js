@@ -3,6 +3,7 @@ import {
   assignmentScheduleChanged,
   findOverlappingAssignment,
 } from '../../src/utils/assignmentOverlap.js';
+import { INACTIVE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
 
 export function assignmentConflictNeedsCheck(data, existing = null) {
   return !existing || assignmentScheduleChanged({ ...existing, ...data }, existing);
@@ -26,7 +27,7 @@ export async function assertNoAssignmentConflict(prisma, data, existing = null) 
   const assignments = await prisma.eventAssignment.findMany({
     where: {
       collaboratorId: Number(assignment.collaboratorId),
-      status: { not: 'cancelled' },
+      status: { notIn: INACTIVE_ASSIGNMENT_STATUS_CODES },
       ...(assignment.id ? { id: { not: Number(assignment.id) } } : {}),
     },
     include: {

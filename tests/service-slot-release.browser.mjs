@@ -49,7 +49,7 @@ try {
     await page.clock.install({ time: new Date('2026-11-02T12:00:00Z') });
     await page.goto(`${base}/services/41?tab=team`);
     const team = page.locator('.service-detail-progress').filter({ has: page.getByText('Equipa', { exact: true }) });
-    await team.getByText('37/38', { exact: true }).waitFor();
+    await team.getByText('37/37', { exact: true }).waitFor();
     const actions = () => page.locator('.service-detail-team-row').last().getByRole('button', { name: 'Ações de Colaborador 38', exact: true });
     async function chooseAction(name) {
       await actions().click();
@@ -93,7 +93,7 @@ try {
     await page.getByRole('button', { name: 'Colaboradores', exact: true }).click();
     await chooseAction('Repor lugar na equipa');
     await page.getByRole('dialog').getByRole('button', { name: 'Repor lugar', exact: true }).click();
-    await team.getByText('37/38', { exact: true }).waitFor();
+    await team.getByText('37/37', { exact: true }).waitFor();
     assert.equal(event.assignments[37].status, 'cancelled', 'Restoring need never invents confirmation');
     fail = true; await remove();
     await page.getByRole('dialog').getByRole('button', { name: 'Retirar lugar', exact: true }).click();

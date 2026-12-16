@@ -431,6 +431,10 @@ export function normalizeCommunicationLog(input) {
 }
 
 export function normalizeAssignment(input) {
+  if (input.statusReason !== undefined && input.statusReason !== null
+    && (typeof input.statusReason !== 'string' || input.statusReason.length > 4000)) {
+    throw Object.assign(new Error('A justificação deve ser texto com até 4000 caracteres.'), { statusCode: 422, expose: true });
+  }
   const syncedPaymentNotes = input.paymentNotes !== undefined ? input.paymentNotes : input.validationNotes;
   return compact({
     eventId: asInt(input.eventId),
@@ -464,6 +468,7 @@ export function normalizeAssignment(input) {
     whatsappEnabled: parseBoolean(input.whatsappEnabled),
     isDriver: parseBoolean(input.isDriver),
     status: input.status,
+    statusReason: input.statusReason === undefined ? undefined : String(input.statusReason || '').trim() || null,
     paymentStatus: input.paymentStatus,
     paymentDeferredMonth: input.paymentDeferredMonth === undefined ? undefined : input.paymentDeferredMonth || null,
     ...(input.paymentDate !== undefined ? { paymentDate: input.paymentDate ? toDate(input.paymentDate) : null } : {}),

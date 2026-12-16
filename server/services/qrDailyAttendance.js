@@ -12,7 +12,8 @@ import { requireActiveQrCollaborator } from './collaboratorQrAccess.js';
 import { publicUniform } from '../utils/publicUniform.js';
 
 export const QR_SERVICE_SWITCH_DELAY_MS = 2000;
-const excludedStatuses = new Set(['cancelled', 'canceled', 'removed', 'missed_justified', 'missed_unjustified']);
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+const excludedStatuses = new Set([...NON_BILLABLE_ASSIGNMENT_STATUS_CODES, 'canceled', 'removed']);
 
 function eligible(row) {
   return !excludedStatuses.has(String(row.status || '').toLowerCase())

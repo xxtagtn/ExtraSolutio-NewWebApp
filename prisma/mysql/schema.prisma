@@ -447,6 +447,7 @@ model EventAssignment {
   whatsappEnabled  Boolean    @default(true)
   isDriver         Boolean    @default(false)
   status         String       @default("assigned") @db.VarChar(40)
+  statusReason   String?      @db.Text
   slotRelease    String?      @db.LongText
   paymentStatus  String       @default("unpaid") @db.VarChar(40)
   paymentDate    DateTime?    @db.DateTime(3)

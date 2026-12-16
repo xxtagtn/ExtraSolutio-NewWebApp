@@ -1,7 +1,8 @@
 const FINANCE_READY_EVENT_STATUSES = new Set(['finalized', 'completed', 'invoiced', 'paid']);
 import { isExternalOnlyService } from './externalServiceWorkflow.js';
 const VALIDATED_EVENT_MARKER = '[EVENT_VALIDATED_HOURS]';
-const NON_BILLABLE_ASSIGNMENT_STATUSES = new Set(['missed_justified', 'missed_unjustified', 'cancelled']);
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+const NON_BILLABLE_ASSIGNMENT_STATUSES = new Set(NON_BILLABLE_ASSIGNMENT_STATUS_CODES);
 
 function normalized(value) {
   return String(value || '').trim().toLowerCase();

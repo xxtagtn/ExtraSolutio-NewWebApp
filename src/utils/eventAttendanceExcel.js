@@ -1,3 +1,5 @@
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+
 const WORKBOOK_COLUMNS = [
   { key: 'index', label: 'N.º', width: 5 },
   { key: 'collaborator', label: 'Colaborador', width: 26 },
@@ -84,7 +86,7 @@ function scheduleValue(checkIn, checkOut) {
 }
 
 function statusAllowsAttendanceSheet(status) {
-  return !['cancelled', 'missed_justified', 'missed_unjustified'].includes(
+  return !NON_BILLABLE_ASSIGNMENT_STATUS_CODES.includes(
     String(status || '').trim().toLowerCase(),
   );
 }

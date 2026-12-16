@@ -30,6 +30,7 @@ export function normalizeAssignmentDrafts(value) {
       hourlyRate: text(item?.hourlyRate),
       workLocationId: text(item?.workLocationId),
       status: text(item?.status) || 'pending_confirmation',
+      ...(item?.statusReason !== undefined ? { statusReason: text(item.statusReason) || null } : {}),
       clientSynced: bool(item?.clientSynced),
       isDriver: bool(item?.isDriver),
       validationNotes: text(item?.validationNotes),

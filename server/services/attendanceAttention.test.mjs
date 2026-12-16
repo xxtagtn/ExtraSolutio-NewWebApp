@@ -50,7 +50,7 @@ test('exit is only flagged after the planned end, with changes reflected immedia
 });
 
 test('no-show, removed, cancelled, unassigned, validated and closed services are excluded', () => {
-  for (const status of ['missed_justified', 'missed_unjustified', 'cancelled', 'canceled', 'removed']) {
+  for (const status of ['missed_justified', 'missed_unjustified', 'cancelled', 'withdrawn', 'transferred', 'canceled', 'removed']) {
     assert.equal(result({ status }, '16:00').total, 0, status);
   }
   assert.equal(result({ collaboratorId: null }, '16:00').total, 0);

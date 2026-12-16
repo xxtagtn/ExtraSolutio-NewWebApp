@@ -1,5 +1,6 @@
 import { eventDayKey } from '../../src/utils/eventCancelledDays.js';
 import { groupQrRowsByCollaboratorDay } from '../../src/utils/communicationQrGroups.js';
+import { isInactiveAssignmentStatus } from '../../shared/assignmentStatus.js';
 import { buildPaginatedPayload } from '../utils/listQuery.js';
 import { communicationPagination } from './communicationPage.js';
 import { communicationQrCandidateWhere, isCommunicationQrRelevant } from '../utils/communicationQrWindow.js';
@@ -15,7 +16,7 @@ export async function readRelevantQrEvents(db, options = {}) {
   });
   const events = new Map();
   for (const assignment of assignments) {
-    if (String(assignment.status || '').toLowerCase() !== 'cancelled'
+    if (!isInactiveAssignmentStatus(assignment.status)
       && !events.has(assignment.eventId) && isCommunicationQrRelevant(assignment, assignment.event, timing)) {
       const event = assignment.event;
       events.set(event.id, { id: String(event.id), name: event.name, date: event.date, clientName: event.client?.name || event.clientName || '' });
@@ -39,7 +40,7 @@ export async function readQrCodesPage(db, eventId, query = {}, options = {}) {
       collaborator: { select: { name: true, shortName: true } },
     },
   });
-  const eligible = index.filter((row) => row.collaboratorId && String(row.status || '').toLowerCase() !== 'cancelled'
+  const eligible = index.filter((row) => row.collaboratorId && !isInactiveAssignmentStatus(row.status)
     && isCommunicationQrRelevant(row, event, timing));
   eligible.sort((a, b) => (
     eventDayKey(a.assignmentDate || event.date).localeCompare(eventDayKey(b.assignmentDate || event.date))

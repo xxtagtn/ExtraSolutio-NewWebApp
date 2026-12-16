@@ -1,6 +1,7 @@
 export const ASSIGNMENT_OVERLAP_MESSAGE = 'Este colaborador já está alocado neste dia num horário que se sobrepõe.';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+import { isInactiveAssignmentStatus } from '../../shared/assignmentStatus.js';
 
 function dateStartValue(value) {
   if (!value) return null;
@@ -50,11 +51,13 @@ export function assignmentScheduleChanged(current = {}, original = {}) {
     || comparableValue(current.plannedCheckIn) !== comparableValue(original.plannedCheckIn)
     || comparableValue(current.plannedCheckOut) !== comparableValue(original.plannedCheckOut)
     || comparableValue(current.checkIn) !== comparableValue(original.checkIn)
-    || comparableValue(current.checkOut) !== comparableValue(original.checkOut);
+    || comparableValue(current.checkOut) !== comparableValue(original.checkOut)
+    || isInactiveAssignmentStatus(current.status) !== isInactiveAssignmentStatus(original.status);
 }
 
 function normalizedEntry(entry) {
   const assignment = entry?.assignment || entry || {};
+  if (isInactiveAssignmentStatus(assignment.status)) return null;
   const event = entry?.event || assignment.event || {};
   const date = assignment.assignmentDate || event.date;
   const start = assignment.plannedCheckIn || assignment.checkIn || event.startTime;

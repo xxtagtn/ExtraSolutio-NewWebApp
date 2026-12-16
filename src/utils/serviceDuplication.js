@@ -1,5 +1,7 @@
 import { activeEventDayKeys, eventDayKey, isAssignmentOnCancelledDay, isEventDayCancelled } from './eventCancelledDays.js';
 
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+
 const planningFields = [
   'eventType', 'date', 'endDate', 'isContinuous', 'clientId', 'clientName',
   'useDefaultLocation', 'location', 'guestsCount', 'startTime', 'endTime',
@@ -54,7 +56,7 @@ export function buildServiceDuplicateForm(source, defaults, { includeTeam = fals
       ...(requirement.order !== undefined ? { order: requirement.order } : {}),
     }));
   form.assignments = (source.assignments || [])
-    .filter((assignment) => !['cancelled', 'missed_justified', 'missed_unjustified'].includes(assignment.status))
+    .filter((assignment) => !NON_BILLABLE_ASSIGNMENT_STATUS_CODES.includes(assignment.status))
     .filter((assignment) => !isAssignmentOnCancelledDay(assignment, source))
     .map((assignment) => ({
       ...emptyAssignmentForRole(assignment.role, assignment.assignmentDate || ''),

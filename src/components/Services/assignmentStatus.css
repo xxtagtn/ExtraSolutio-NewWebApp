@@ -1,0 +1,51 @@
+.assignment-status-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+.service-detail-team-row > label > .assignment-status-control {
+  display: flex;
+  margin: 0;
+  line-height: normal;
+}
+.assignment-status-control select.service-status-select {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding-left: 10px;
+  padding-right: 14px;
+  font-size: 0.75rem;
+  background: #0b1114;
+  color: var(--text);
+  border-color: var(--line) !important;
+}
+.assignment-status-control select option { color: var(--text-primary, #e5e7eb); background: var(--surface, #10181c); }
+.assignment-status-control .assignment-status-edit { flex: 0 0 24px; min-width: 24px; width: 24px; height: 32px; padding: 0; }
+.assignment-status-dialog { display: grid; gap: 16px; padding: 20px; min-width: 0; }
+.assignment-status-reason { display: grid; gap: 8px; min-width: 0; }
+.assignment-status-reason textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 100px;
+  max-height: 50vh;
+  resize: both;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0b1114;
+  color: var(--text);
+  font: inherit;
+}
+.assignment-status-justification { display: flex; flex-wrap: wrap; gap: 14px; padding: 0; border: 0; min-width: 0; }
+.assignment-status-justification legend { margin-bottom: 8px; }
+.assignment-status-justification label { display: flex; align-items: center; gap: 7px; }
+.assignment-status-justification input { width: auto; }
+.assignment-status-dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media (max-width: 760px) {
+  .service-assignment-row > .assignment-status-control { grid-column: 1 / -1; }
+}

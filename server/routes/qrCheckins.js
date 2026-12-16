@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import os from 'node:os';
+import { isInactiveAssignmentStatus } from '../../shared/assignmentStatus.js';
 import { prisma } from '../prisma.js';
 import { asyncHandler } from '../utils/http.js';
 import { readQrCodesPage, readRelevantQrEvents } from '../services/qrCodesPage.js';
@@ -216,7 +217,7 @@ qrCodesRouter.get('/assignments/:assignmentId', asyncHandler(async (req, res) =>
     include: { event: { include: { client: true } }, collaborator: true, qrCheckCode: true },
   });
   if (!assignment) return res.status(404).json({ message: 'Colaborador do evento não encontrado.' });
-  if (String(assignment.status || '').toLowerCase() === 'cancelled') {
+  if (isInactiveAssignmentStatus(assignment.status)) {
     return res.status(410).json({ message: 'Este dia do evento foi cancelado.' });
   }
   if (assignment.qrCheckCode?.revokedAt) {

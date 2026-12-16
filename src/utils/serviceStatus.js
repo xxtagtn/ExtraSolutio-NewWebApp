@@ -3,7 +3,8 @@ import { serviceTeamCoverage } from './serviceTeamCoverage.js';
 import { activeEventDayKeys } from './eventCancelledDays.js';
 import { externalServiceCanArchive, isExternalOnlyService } from './externalServiceWorkflow.js';
 
-const NON_BILLABLE_ASSIGNMENT_STATUSES = new Set(['missed_justified', 'missed_unjustified', 'cancelled']);
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+const NON_BILLABLE_ASSIGNMENT_STATUSES = new Set(NON_BILLABLE_ASSIGNMENT_STATUS_CODES);
 const RETIRED_FINAL_STATUSES = new Set(['completed', 'invoiced', 'paid']);
 
 export const SERVICE_STATUS = {

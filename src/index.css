@@ -16413,8 +16413,8 @@ body:has(.toast-stack .toast) .back-to-top:not(.back-to-top--raised) {
 @media (min-width: 901px) {
   .service-detail-team-columns,
   .service-detail-team-row {
-    grid-template-columns: minmax(210px, 1.55fr) minmax(132px, 0.75fr) 84px 84px 88px minmax(126px, 0.86fr) 104px 78px 106px 52px;
-    min-width: 1120px;
+    grid-template-columns: minmax(210px, 1.55fr) minmax(132px, 0.75fr) 84px 84px 88px minmax(160px, 0.86fr) 104px 78px 106px 52px;
+    min-width: 1154px;
     column-gap: 9px;
   }
 

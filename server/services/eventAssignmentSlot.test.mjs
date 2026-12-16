@@ -49,10 +49,11 @@ async function fixture({ continuous = false, qty = 38, extraDay = false } = {}) 
 }
 const release = (f, extra = {}) => change(db, f.event.id, f.row.id, { released: true, now, ...extra });
 
-test('38 requested / 37 filled becomes 37/37 without deleting the cancelled collaborator or changing staff history', async () => {
+test('cancellation already gives 37/37; explicitly releasing its historical place cannot subtract twice', async () => {
   const f = await fixture();
   const before = f.event.assignments.map(({ updatedAt, slotRelease, ...row }) => row);
-  assert.equal(serviceTeamCoverage(f.event).missing, 1);
+  assert.equal(serviceTeamCoverage(f.event).missing, 0);
+  assert.equal(serviceTeamCoverage(f.event).required, 37);
   const after = await release(f);
   assert.equal(after.assignments.length, 38);
   assert.equal(serviceDetailMetrics(after).requested, 37); assert.equal(serviceDetailMetrics(after).teamFilled, 37);
@@ -77,9 +78,9 @@ test('continuous events ignore only the explicitly released row, retaining requi
   assert.equal(serviceTeamCoverage(after).missing, 2, 'Other unfilled roles remain unfilled');
 });
 
-test('plain cancellation keeps a replacement vacancy; both absence statuses still cover their slots', async () => {
+test('cancellation creates no fictitious replacement vacancy; both absence statuses retain historical coverage', async () => {
   const f = await fixture({ continuous: true, qty: 3 });
-  assert.equal(serviceTeamCoverage(f.event).required, 3); assert.equal(serviceTeamCoverage(f.event).missing, 1);
+  assert.equal(serviceTeamCoverage(f.event).required, 2); assert.equal(serviceTeamCoverage(f.event).missing, 0);
   for (const status of ['missed_justified', 'missed_unjustified']) {
     await db.eventAssignment.update({ where: { id: f.row.id }, data: { status } });
     const event = await read(f.event.id);
@@ -201,6 +202,6 @@ test('HTTP release requires the existing services-update permission and persists
     assert.equal(Object.hasOwn(metadata.requirement, 'agreedRate'), false, 'A release snapshot cannot leak rates to read-only operational users');
     assert.equal(serviceTeamCoverage(publicEvent).complete, true, 'Masked metadata still supports the same roster indicator');
     assert.equal((await send(admin, false)).status, 200);
-    assert.equal(serviceTeamCoverage(await read(f.event.id)).missing, 1);
+    assert.equal(serviceTeamCoverage(await read(f.event.id)).missing, 0, 'Restoring the original plan never confirms a cancelled placement');
   } finally { await new Promise((done) => server.close(done)); }
 });

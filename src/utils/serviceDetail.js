@@ -5,7 +5,8 @@ import { isExternalOnlyService } from './externalServiceWorkflow.js';
 import { serviceTeamCoverage } from './serviceTeamCoverage.js';
 import { releasedTeamSlot } from './releasedTeamSlot.js';
 
-const NON_BILLABLE_ASSIGNMENT_STATUSES = new Set(['missed_justified', 'missed_unjustified', 'cancelled']);
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+const NON_BILLABLE_ASSIGNMENT_STATUSES = new Set(NON_BILLABLE_ASSIGNMENT_STATUS_CODES);
 export const MANUAL_TEAM_ROLE = 'Sem função';
 
 export function safeJsonArray(value) {
@@ -430,6 +431,7 @@ export function editableTeamRowsToAssignmentPayloads(rows = [], event = {}) {
         isDriver: Boolean(row.isDriver),
       };
       if (row.advancePayments !== undefined) payload.advancePayments = row.advancePayments;
+      if (row.statusReason !== undefined) payload.statusReason = row.statusReason;
       if (row.id) payload.id = row.id;
       return payload;
     });
@@ -447,6 +449,7 @@ export function editableTeamRowsToAssignmentDrafts(rows = []) {
       hourlyRate: row.hourlyRate || '',
       workLocationId: row.workLocationId || '',
       status: row.status || 'pending_confirmation',
+      ...(row.statusReason !== undefined ? { statusReason: row.statusReason } : {}),
       clientSynced: Boolean(row.clientSynced),
       isDriver: Boolean(row.isDriver),
       validationNotes: row.validationNotes || '',

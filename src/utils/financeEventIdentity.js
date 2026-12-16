@@ -3,7 +3,8 @@ import { roundedClockTime } from './serviceFinance.js';
 import { clientBillingChargeHours } from './clientHourBilling.js';
 import { clientRateForAssignment } from './eventFinancialRules.js';
 
-const INACTIVE_ASSIGNMENT_STATUSES = new Set(['cancelled', 'canceled', 'removed']);
+import { INACTIVE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+const INACTIVE_ASSIGNMENT_STATUSES = new Set([...INACTIVE_ASSIGNMENT_STATUS_CODES, 'canceled', 'removed']);
 const NON_BILLABLE_ASSIGNMENT_STATUSES = new Set([
   ...INACTIVE_ASSIGNMENT_STATUSES,
   'missed_justified',

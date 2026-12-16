@@ -1,5 +1,6 @@
 import { roundedBillableHours } from '../../src/utils/serviceFinance.js';
 import { assignmentDerivedHours } from '../../src/utils/assignmentDerivedHours.js';
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES, isInactiveAssignmentStatus } from '../../shared/assignmentStatus.js';
 import {
   QR_CHECK_ACTIONS,
   formatServerTime,
@@ -62,7 +63,7 @@ async function loadPublicQr(client, token) {
   if (!qrCode) throw publicQrError(404, 'QR Code inválido.', 'QR_INVALID');
   await requireActiveQrCollaborator(client, qrCode.collaboratorId);
   if (qrCode.revokedAt) throw publicQrError(410, 'Este QR Code foi anulado.', 'QR_REVOKED');
-  if (String(qrCode.assignment?.status || '').toLowerCase() === 'cancelled') {
+  if (isInactiveAssignmentStatus(qrCode.assignment?.status)) {
     throw publicQrError(410, 'Este dia do evento foi cancelado.', 'QR_DAY_CANCELLED');
   }
   return qrCode;
@@ -85,7 +86,7 @@ export async function readPublicQrForConsultation(client, token, { now = new Dat
   if (!assignment || qrCode.collaboratorId !== assignment.collaboratorId || qrCode.eventId !== assignment.eventId) {
     throw publicQrError(410, 'Este link já não corresponde ao serviço atribuído.', 'QR_INVALID');
   }
-  if (['cancelled', 'canceled', 'removed', 'missed_justified', 'missed_unjustified'].includes(String(assignment.status || '').toLowerCase())
+  if ([...NON_BILLABLE_ASSIGNMENT_STATUS_CODES, 'canceled', 'removed'].includes(String(assignment.status || '').toLowerCase())
     || ['cancelled', 'canceled'].includes(String(event?.status || '').toLowerCase()) || isAssignmentOnCancelledDay(assignment, event)) {
     throw publicQrError(410, 'Este serviço já não está disponível.', 'QR_DAY_CANCELLED');
   }

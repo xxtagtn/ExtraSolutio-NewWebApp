@@ -3,9 +3,10 @@ import { assignmentHasRecordedHours, calculateEventTotals } from '../utils/event
 import { eventRevenueIsLocked, issuedInvoiceForEvent } from '../utils/eventInvoiceProtection.js';
 import { serviceListInclude } from '../utils/listPayloads.js';
 import { synchronizeEventWorkflow } from './eventWorkflow.js';
+import { isBillableEventAssignment } from '../../src/utils/eventFinancialRules.js';
 
 export async function eventFinancialsForRead(prisma, row) {
-  if (eventRevenueIsLocked(row) || !(row.assignments || []).some(assignmentHasRecordedHours)) return row;
+  if (eventRevenueIsLocked(row) || !(row.assignments || []).some((assignment) => assignmentHasRecordedHours(assignment) || !isBillableEventAssignment(assignment))) return row;
   const totals = calculateEventTotals(row, row.assignments);
   const stale = Object.entries(totals).some(([field, value]) => Number(row[field] || 0) !== value)
     || row.assignments.some((assignment) => Object.keys(acceptedStaffHourCachePatch(assignment, row)).length);

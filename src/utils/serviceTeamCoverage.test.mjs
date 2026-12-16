@@ -51,7 +51,7 @@ test('cancelled, unnamed and pending rows cannot complete the roster', () => {
     { status: 'confirmed' }, { status: 'missed_unjustified' }, { collaboratorId: 5, status: 'pending_confirmation' },
   ] };
   const team = serviceTeamCoverage(event);
-  assert.equal(team.covered, 1); assert.equal(team.pending, 1); assert.equal(team.missing, 3); assert.equal(team.complete, false);
+  assert.equal(team.covered, 1); assert.equal(team.pending, 1); assert.equal(team.missing, 2); assert.equal(team.complete, false);
   assert.equal(buildDashboardCommandCenter({ services: [event] }, { today }).next48Items[0].badge, '1 por confirmar');
   assert.ok(buildPendingActions({ services: [event] }, { today }).some((action) => action.id === 'service-team-1'));
 });

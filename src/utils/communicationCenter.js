@@ -1,6 +1,7 @@
 import { eventDayKey } from './eventCancelledDays.js';
 
-const NON_CONTACTABLE_ASSIGNMENT_STATUSES = new Set(['cancelled', 'missed_justified', 'missed_unjustified']);
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+const NON_CONTACTABLE_ASSIGNMENT_STATUSES = new Set(NON_BILLABLE_ASSIGNMENT_STATUS_CODES);
 const CONFIRMED_STATUSES = new Set(['confirmed', 'confirmado']);
 const MANUAL_STATES = new Set([
   'scheduled',

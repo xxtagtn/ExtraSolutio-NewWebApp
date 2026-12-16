@@ -1,15 +1,17 @@
 import { birthdayNotification } from './birthdays.js';
 import { isFinanceReadyEvent } from './financeReadiness.js';
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES, isInactiveAssignmentStatus } from '../../shared/assignmentStatus.js';
 import { prepaymentRemainingReminderDate } from './prepaymentPolicy.js';
 import { clientPaymentSummary } from './clientPayment.js';
 import { staffPaymentTiming } from './staffPayment.js';
 import {
   activeEventAssignments,
   activeEventDayKeys,
-  activeEventRequiredRoles,
   assignmentEventDay,
   eventDayKey,
 } from './eventCancelledDays.js';
+import { effectiveServiceRoleRequirements } from './serviceRequirements.js';
+import { serviceTeamCoverage } from './serviceTeamCoverage.js';
 import {
   effectiveInvoiceDueDate,
   invoiceIsIssued,
@@ -82,7 +84,7 @@ export function buildLayoutNotifications({ budgets = [], invoices = [], services
     const assignments = Array.isArray(service.assignments) ? service.assignments : [];
     const paymentRows = assignments.filter((assignment) => {
       const status = String(assignment.status || '').toLowerCase();
-      if (status === 'cancelled' || status === 'missed_justified' || status === 'missed_unjustified') return false;
+      if (NON_BILLABLE_ASSIGNMENT_STATUS_CODES.includes(status)) return false;
       if (String(assignment.paymentStatus || 'unpaid') === 'paid') return false;
       const timing = staffPaymentTiming({ ...assignment, event: service }, now);
       return timing.status === 'open';
@@ -148,7 +150,7 @@ export function buildLayoutNotifications({ budgets = [], invoices = [], services
     if (!service?.date) continue;
     const startTime = service.startTime || '00:00';
     const activeAssignments = activeEventAssignments(service);
-    const activeRoles = activeEventRequiredRoles(service, safeArrayJson(service.requiredRoles));
+    const activeRoles = effectiveServiceRoleRequirements(service, safeArrayJson(service.requiredRoles));
 
     for (const serviceDay of activeEventDayKeys(service)) {
       const startDt = new Date(`${serviceDay}T${startTime}:00`);
@@ -160,15 +162,14 @@ export function buildLayoutNotifications({ budgets = [], invoices = [], services
         !service.isContinuous || eventDayKey(item?.day || item?.date) === serviceDay
       ));
       const requested = dayRoles.reduce((sum, item) => sum + Number(item.qty || 0), 0);
-      const confirmed = dayAssignments.filter(
-        (item) => String(item.status || '').toLowerCase() === 'confirmed',
-      ).length;
-      if (requested > 0 && confirmed >= requested) continue;
+      const { covered } = serviceTeamCoverage({ assignments: dayAssignments });
+      if (requested > 0 && covered >= requested) continue;
+      if (requested === 0 && dayAssignments.some((row) => isInactiveAssignmentStatus(row.status))) continue;
       items.push({
         id: `team-incomplete-${service.id}-${serviceDay}`,
         kind: 'team_incomplete',
         title: service.name || `Evento #${service.id}`,
-        subtitle: `Equipa incompleta em ${serviceDay} (${confirmed}/${requested || 0})`,
+        subtitle: `Equipa incompleta em ${serviceDay} (${covered}/${requested || 0})`,
         dueDate: startOfDay(startDt),
       });
     }

@@ -2,7 +2,8 @@ import { eventDayKey, isAssignmentOnCancelledDay } from '../../src/utils/eventCa
 import { communicationQrCandidateWhere, communicationQrWindow } from '../utils/communicationQrWindow.js';
 import { eventStartInstant } from '../utils/eventTime.js';
 
-const excludedStatuses = new Set(['cancelled', 'canceled', 'removed', 'missed_justified', 'missed_unjustified']);
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+const excludedStatuses = new Set([...NON_BILLABLE_ASSIGNMENT_STATUS_CODES, 'canceled', 'removed']);
 const closedEventStatuses = new Set(['cancelled', 'canceled', 'finalized', 'completed', 'invoiced', 'paid']);
 const normalized = (value) => String(value || '').trim().toLowerCase();
 const validTime = (value) => /^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(String(value || '').trim());

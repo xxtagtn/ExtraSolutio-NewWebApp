@@ -8,7 +8,8 @@ import {
   isEventDayCancelled,
 } from './eventCancelledDays.js';
 
-const NON_BILLABLE_ASSIGNMENT = new Set(['cancelled', 'missed_justified', 'missed_unjustified']);
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+const NON_BILLABLE_ASSIGNMENT = new Set(NON_BILLABLE_ASSIGNMENT_STATUS_CODES);
 const CLOSED_SERVICE_STATUS = new Set(['cancelled']);
 const OPEN_BUDGET_STATUS = new Set(['new_request', 'sent', 'pending', 'draft']);
 

@@ -16,7 +16,8 @@ import {
   activeEventDayKeys,
 } from './eventCancelledDays.js';
 
-const NON_BILLABLE_ASSIGNMENT = new Set(['missed_justified', 'missed_unjustified', 'cancelled']);
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
+const NON_BILLABLE_ASSIGNMENT = new Set(NON_BILLABLE_ASSIGNMENT_STATUS_CODES);
 const CLOSED_SERVICE_STATUSES = new Set(['cancelled']);
 const PAID_BILLING_STATUSES = new Set(['paid']);
 const STAFF_REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;

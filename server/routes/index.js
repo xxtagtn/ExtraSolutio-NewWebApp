@@ -429,6 +429,10 @@ async function normalizeAssignmentCreate(input) {
 async function normalizeAssignmentUpdate(input, existing) {
   assertReleasedSlotUpdate(input, existing);
   const data = normalizeAssignment(input);
+  if (data.status !== undefined && data.status !== existing?.status && input.statusReason === undefined
+    && !(['missed_justified', 'missed_unjustified'].includes(data.status) && ['missed_justified', 'missed_unjustified'].includes(existing?.status))) {
+    data.statusReason = null;
+  }
   if (existing?.paymentAdjustmentGain != null && staffAdjustmentGainInvalidated(existing, data)) data.paymentAdjustmentGain = null;
   const merged = { ...existing, ...data };
   const travelChanged = ['eventId', 'collaboratorId', 'assignmentDate', 'status', 'hourlyRate'].some((field) => (

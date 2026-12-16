@@ -201,7 +201,7 @@ test('continuous event days and collaborators stay isolated, including services 
 });
 
 test('cancelled, removed, absent or revoked services are excluded and changes invalidate stale requests', async () => {
-  for (const status of ['cancelled', 'missed_justified', 'missed_unjustified']) {
+  for (const status of ['cancelled', 'withdrawn', 'transferred', 'missed_justified', 'missed_unjustified']) {
     const f = await fixture();
     const old = await read(f);
     await edit(f.rows[0], { status });
@@ -455,7 +455,7 @@ test('daily next-day exception is checkout-only, preserves cooldown and never ad
 });
 
 test('late daily checkout rechecks cancellations, absences, revocation and active collaborator access', async () => {
-  for (const change of ['cancelled', 'missed_justified', 'missed_unjustified', 'cancelled-day', 'cancelled-event', 'revoked', 'inactive']) {
+  for (const change of ['cancelled', 'withdrawn', 'transferred', 'missed_justified', 'missed_unjustified', 'cancelled-day', 'cancelled-event', 'revoked', 'inactive']) {
     const date = '2026-11-30', f = await fixture({ date, times: [['18:00', '23:59']] });
     await edit(f.rows[0], { checkIn: '18:00' });
     const now = eventStartInstant('2026-12-01', '00:10', 'Europe/Lisbon');

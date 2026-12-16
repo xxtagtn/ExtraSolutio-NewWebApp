@@ -6,7 +6,6 @@ import {
   assignmentEventDay,
   activeEventAssignments,
   activeEventDayKeys,
-  activeEventRequiredRoles,
   eventDayKey,
 } from '../../src/utils/eventCancelledDays.js';
 import {
@@ -15,6 +14,7 @@ import {
 } from '../../src/utils/serviceFinance.js';
 import {
   billableEventAssignments,
+  isBillableEventAssignment,
   clientRateForAssignment,
   eventRoleKey,
   requiredRoleEntries,
@@ -22,6 +22,7 @@ import {
 import { staffCarAdvancesTotal } from '../../src/utils/staffAdvances.js';
 import { staffPaymentTotal } from '../../src/utils/staffPayment.js';
 import { staffTravelCompensation } from '../../src/utils/staffTravel.js';
+import { effectiveFinancialRoleRequirements } from '../../src/utils/serviceRequirements.js';
 
 function numberValue(value) {
   return decimalValue(value) || 0;
@@ -45,9 +46,9 @@ function requirementKey(role, day = '') {
   return `${day}|${eventRoleKey(role)}`;
 }
 
-function expandedRequirements(event = {}) {
+function expandedRequirements(event = {}, assignments = event.assignments || []) {
   const activeDays = activeEventDayKeys(event);
-  return requiredRoleEntries(activeEventRequiredRoles(event)).flatMap((requirement) => {
+  return requiredRoleEntries(effectiveFinancialRoleRequirements(event, event.requiredRoles, assignments)).flatMap((requirement) => {
     const explicitDay = requirementDay(requirement);
     const days = event.isContinuous
       ? (explicitDay ? [explicitDay] : activeDays)
@@ -60,9 +61,9 @@ function includeUnfilledRequirements(event = {}) {
   return !ACTUAL_ONLY_STATUSES.has(String(event.status || '').trim().toLowerCase());
 }
 
-function requiredVacancies(event = {}, assignments = []) {
+function requiredVacancies(event = {}, assignments = [], allAssignments = event.assignments || []) {
   if (!includeUnfilledRequirements(event)) return [];
-  const requirements = expandedRequirements(event);
+  const requirements = expandedRequirements(event, allAssignments);
   const assignedByRequirement = new Map();
   const requirementsByDay = new Map();
 
@@ -112,7 +113,7 @@ export function calculateEventTotals(event = {}, assignments = event.assignments
   preserveUnstructuredBudget = true,
 } = {}) {
   const billableAssignments = billableEventAssignments(activeEventAssignments(event, assignments));
-  const vacancies = requiredVacancies(event, billableAssignments);
+  const vacancies = requiredVacancies(event, billableAssignments, assignments);
   let assignmentRevenue = 0;
   let assignmentCost = 0;
   let realHours = 0;
@@ -169,6 +170,7 @@ export function calculateEventTotals(event = {}, assignments = event.assignments
     || externalTotals.chargeAmount > 0;
   const hasCostStructure = billableAssignments.length > 0 || externalTotals.costAmount > 0;
   const importedBudgetWithoutStructure = !hasRevenueStructure
+    && !activeEventAssignments(event, assignments).some((assignment) => !isBillableEventAssignment(assignment))
     && /\[BUDGET_REF:[^\]]+\]/i.test(String(event.notes || ''));
   const preserveCommercialSnapshot = preserveClientTotals
     || (preserveUnstructuredBudget && importedBudgetWithoutStructure)

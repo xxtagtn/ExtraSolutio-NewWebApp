@@ -26,6 +26,9 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import AssignmentStatusSelect from '../components/Services/AssignmentStatusSelect.jsx';
+import { effectiveServiceRoleRequirements } from '../utils/serviceRequirements.js';
+import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES, isInactiveAssignmentStatus } from '../../shared/assignmentStatus.js';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Badge from '../components/UI/Badge.jsx';
 import Card from '../components/UI/Card.jsx';
@@ -381,6 +384,10 @@ export default function ServiceDetail() {
     () => roleRequirementsForDay(teamService, currentDay, teamRoles),
     [currentDay, teamRoles, teamService],
   );
+  const currentDayEffectiveRoles = useMemo(
+    () => effectiveServiceRoleRequirements(teamService, currentDayRoles, teamRows),
+    [currentDayRoles, teamRows, teamService],
+  );
   const assignmentGroups = useMemo(
     () => groupAssignmentsByRole(displayAssignments, teamService, currentDay),
     [currentDay, displayAssignments, teamService],
@@ -394,7 +401,7 @@ export default function ServiceDetail() {
     [service],
   );
   const currentDayAssignedRows = useMemo(
-    () => assignmentGroups.flatMap((group) => group.rows).filter((row) => row.collaboratorId && !releasedTeamSlot(row)),
+    () => assignmentGroups.flatMap((group) => group.rows).filter((row) => row.collaboratorId && !releasedTeamSlot(row) && !isInactiveAssignmentStatus(row.status)),
     [assignmentGroups],
   );
   const validWorkLocationIds = useMemo(
@@ -426,8 +433,8 @@ export default function ServiceDetail() {
   }, [assignmentGroups, teamWorkLocationsEnabled, validWorkLocationIds, workLocationFilter]);
   const teamTotals = useMemo(() => {
     const rows = assignmentGroups.flatMap((group) => group.rows);
-    const assignedRows = rows.filter((row) => row.collaboratorId && !releasedTeamSlot(row));
-    const billableRows = assignedRows.filter((row) => !['missed_justified', 'missed_unjustified', 'cancelled'].includes(String(row.status || '').toLowerCase()));
+    const assignedRows = rows.filter((row) => row.collaboratorId && !releasedTeamSlot(row) && !isInactiveAssignmentStatus(row.status));
+    const billableRows = assignedRows.filter((row) => !NON_BILLABLE_ASSIGNMENT_STATUS_CODES.includes(String(row.status || '').toLowerCase()));
     const hours = billableRows.reduce((sum, row) => sum + rowDurationHours(row, service), 0);
     const amount = billableRows.reduce((sum, row) => sum + (rowDurationHours(row, service) * parseNumber(row.hourlyRate || row.collaborator?.hourlyRate)), 0);
     return {
@@ -1576,7 +1583,7 @@ export default function ServiceDetail() {
               <span>
                 {currentDayCancelled
                   ? `${formatDate(currentDay)} · Excluído do planeamento`
-                  : `${currentDayRoles.length} função(ões) · ${currentDayRoles.reduce((sum, item) => sum + Number(item.qty || 0), 0)} lugar(es)`}
+                  : `${currentDayRoles.length} função(ões) · ${currentDayEffectiveRoles.reduce((sum, item) => sum + Number(item.qty || 0), 0)} lugar(es)`}
               </span>
             </div>
             <div className="service-detail-role-toolbar__actions">
@@ -1813,7 +1820,7 @@ export default function ServiceDetail() {
           {currentDayCancelled ? null : <div className="service-detail-team">
             {visibleAssignmentGroups.map((group) => {
               const roleCollapsed = collapsedRoles.has(group.role);
-              const activeSlots = group.rows.filter((row) => !releasedTeamSlot(row));
+              const activeSlots = group.rows.filter((row) => !releasedTeamSlot(row) && !isInactiveAssignmentStatus(row.status));
               return (
               <section key={group.role} className={`service-detail-role${roleCollapsed ? ' service-detail-role--collapsed' : ''}`}>
                 <header>
@@ -2003,13 +2010,8 @@ export default function ServiceDetail() {
                       </label>
                       <label>
                         <span>Estado</span>
-                        <select disabled={Boolean(releasedTeamSlot(assignment))} value={assignment.status || 'pending_confirmation'} onChange={(event) => updateTeamRow(assignment.rowKey, { status: event.target.value })}>
-                          <option value="confirmed">Confirmado</option>
-                          <option value="pending_confirmation">Aguardar confirmação</option>
-                          <option value="missed_justified">Faltou c/justificação</option>
-                          <option value="missed_unjustified">Faltou s/justificação</option>
-                          <option value="cancelled">Cancelado</option>
-                        </select>
+                        <AssignmentStatusSelect assignment={assignment} name={collaboratorName}
+                          disabled={Boolean(releasedTeamSlot(assignment))} onChange={(patch) => updateTeamRow(assignment.rowKey, patch)} />
                         {releasedTeamSlot(assignment) && <small>Lugar retirado da necessidade</small>}
                       </label>
                       <div className="service-detail-team-flags">

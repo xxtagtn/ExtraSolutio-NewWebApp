@@ -447,6 +447,7 @@ model EventAssignment {
   whatsappEnabled  Boolean    @default(true)
   isDriver         Boolean    @default(false)
   status         String       @default("assigned")
+  statusReason   String?
   slotRelease    String?
   paymentStatus  String       @default("unpaid")
   paymentDate    DateTime?
