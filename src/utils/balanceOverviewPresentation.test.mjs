@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import { buildBalanceOverview } from './balanceMetrics.js';
 import { staffAssignmentPaymentTotal } from './staffPayment.js';
 import { staffPaymentRemaining } from './staffAdvances.js';
+import { buildClientFinancialSummary } from './clientFinancialSummary.js';
+import { buildClientFinanceSnapshot } from './clientFinanceSnapshot.js';
+import { calculateVatAmount, sumMoney } from '../../shared/money.js';
 import { balanceChartWindow, balanceMonthComparison, buildBalanceAttention, buildBalanceForecast } from './balanceOverviewPresentation.js';
 
 const client = { id: 1, name: 'Cliente', paymentTerm: 'days_30' };
@@ -98,4 +101,121 @@ test('chart window and comparisons do not invent a previous month baseline', () 
   assert.equal(balanceChartWindow(series, '').length, 12);
   assert.equal(balanceChartWindow(series, '1').length, 1);
   assert.deepEqual(buildBalanceAttention().staff, { rows: [], amount: 0 });
+});
+
+const billingClient = { id: 1, name: 'Cliente', billingMethod: 'monthly', paymentTerm: 'days_30' };
+function billingEvent(id, base, patch = {}) {
+  const rate = patch.staffVatRateSnapshot ?? 23;
+  const taxAmount = calculateVatAmount(base, rate);
+  return {
+    id, name: `Service ${id}`, clientId: 1, client: billingClient, date: '2026-10-01', status: 'finalized',
+    billingStatus: 'pending', staffVatRateSnapshot: rate, taxAmount, totalRevenue: sumMoney(base, taxAmount),
+    clientPaymentRecord: { version: 1, entries: [], financeWorkflowVersion: 2 }, ...patch,
+  };
+}
+function billingAttention(events, linkedInvoices = [], selectedPeriod = period, clients = [billingClient]) {
+  return buildBalanceAttention({
+    eventRows: buildBalanceOverview({ services: events, invoices: linkedInvoices, period: selectedPeriod }).eventRows,
+    invoices: linkedInvoices, clients, today,
+  });
+}
+
+test('unbilled excludes manual and historical commercial invoicing without requiring an invoice record', () => {
+  const events = [
+    billingEvent(1, 100, { billingStatus: 'invoiced' }),
+    billingEvent(2, 100, { clientPaymentRecord: { version: 1, entries: [], commercialStatus: 'invoiced' } }),
+    billingEvent(3, 100, { clientPaymentRecord: { version: 1, entries: [], legacyInvoiced: true } }),
+    billingEvent(4, 100),
+  ];
+  const attention = billingAttention(events);
+  assert.equal(attention.unbilled.amount, 123);
+  assert.deepEqual(attention.unbilled.rows.map((row) => row.title), ['Service 4']);
+  assert.equal(attention.unbilled.amount, buildClientFinancialSummary({ events, clients: [billingClient] })[0].pendingBilling);
+});
+
+test('unbilled excludes explicit and legacy archives but preserves unarchived prepayments', () => {
+  const events = [
+    billingEvent(1, 100, { billingStatus: 'paid', paidAmount: 123, clientPaymentRecord: {
+      version: 1, entries: [], financeWorkflowVersion: 2,
+      financeArchive: { archivedAt: '2026-10-03T12:00:00Z', confirmedTotal: 123, receiptRevision: 0 },
+    } }),
+    billingEvent(2, 100, { billingStatus: 'paid', paidAmount: 123, clientPaymentRecord: null }),
+    billingEvent(3, 100, { billingStatus: 'paid', paidAmount: 123 }),
+  ];
+  assert.equal(buildClientFinanceSnapshot(events[0], { now: today }).archive.archived, true);
+  assert.equal(buildClientFinanceSnapshot(events[1], { now: today }).archive.archived, true);
+  assert.equal(buildClientFinanceSnapshot(events[2], { now: today }).archive.archived, false);
+  const result = billingAttention(events).unbilled;
+  assert.equal(result.amount, 123);
+  assert.deepEqual(result.rows.map((row) => row.title), ['Service 3']);
+});
+
+test('new charges after a settled archive restore the existing pending billing behavior', () => {
+  const event = billingEvent(1, 100, { billingStatus: 'paid', paidAmount: 100, clientPaymentRecord: {
+    version: 1, entries: [], financeWorkflowVersion: 2,
+    financeArchive: { archivedAt: '2026-10-03T12:00:00Z', confirmedTotal: 100, receiptRevision: 0 },
+  } });
+  assert.equal(buildClientFinanceSnapshot(event, { now: today }).archive.archived, false);
+  assert.equal(billingAttention([event]).unbilled.amount, 123);
+});
+
+test('unbilled keeps issued, paid, draft and void invoice rules and adjustments unchanged', () => {
+  for (const status of ['issued', 'paid', 'draft', 'cancelled', 'void']) {
+    const event = billingEvent(1, 100, { billingAdjustment: -10 });
+    const linked = [{ id: 1, eventId: 1, clientId: 1, issueDate: '2026-10-02', status, total: 123 }];
+    const result = billingAttention([event], linked).unbilled;
+    assert.equal(result.amount, ['issued', 'paid'].includes(status) ? 0 : status === 'draft' ? 123 : 110.7, status);
+    assert.equal(sumMoney(...result.rows.map((row) => row.amount)), result.amount, status);
+  }
+});
+
+test('unbilled uses monthly VAT consolidation and reconciles its detail without repricing services', () => {
+  const events = [billingEvent(1, 976.5), billingEvent(2, 126), billingEvent(3, 157.5)];
+  const before = structuredClone(events);
+  const result = billingAttention(events).unbilled;
+  assert.equal(result.amount, 1549.8);
+  assert.equal(result.rows.length, 4);
+  assert.equal(sumMoney(...result.rows.slice(0, 3).map((row) => row.amount)), 1549.81);
+  assert.equal(result.rows[3].amount, -0.01);
+  assert.equal(result.rows[3].title, 'Acerto de IVA do período');
+  assert.equal(sumMoney(...result.rows.map((row) => row.amount)), result.amount);
+  assert.deepEqual(events, before);
+  const perEventClient = { ...billingClient, billingMethod: 'per_event' };
+  const separate = billingAttention(events.map((event) => ({ ...event, client: perEventClient })), [], period, [perEventClient]).unbilled;
+  assert.equal(separate.amount, 1549.81);
+  assert.equal(separate.rows.length, 3);
+});
+
+test('unbilled preserves client, year, month and operational filters and readiness exclusions', () => {
+  const events = [
+    billingEvent(1, 100), billingEvent(2, 100, { clientId: 2, client: { ...billingClient, id: 2 } }),
+    billingEvent(3, 100, { date: '2026-09-01' }), billingEvent(4, 100, { date: '2025-10-01' }),
+    billingEvent(5, 100, { status: 'cancelled' }), billingEvent(6, 100, { status: 'confirmed' }),
+  ];
+  assert.equal(billingAttention(events, [], { ...period, clientId: '1' }).unbilled.amount, 123);
+  assert.equal(billingAttention(events, [], { ...period, status: 'confirmed' }).unbilled.amount, 0);
+  assert.equal(billingAttention(events, [], { ...period, month: '', clientId: '1' }).unbilled.amount, 246);
+});
+
+test('unbilled keeps fiscal periods, rates and clients independent and matches the Finance summary', () => {
+  const events = [billingEvent(1, 0.5), billingEvent(2, 0.5),
+    billingEvent(3, 0.5, { date: '2026-09-01' }),
+    billingEvent(4, 0.5, { staffVatRateSnapshot: 13 }), billingEvent(5, 0.5, { staffVatRateSnapshot: 13 }),
+    billingEvent(6, 1, { staffVatRateSnapshot: 0 }),
+    billingEvent(7, 0.5, { clientId: 2, client: { ...billingClient, id: 2 } })];
+  const result = billingAttention(events, [], { ...period, month: '' }).unbilled;
+  const expected = sumMoney(...buildClientFinancialSummary({ events, clients: [billingClient] }).map((row) => row.pendingBilling));
+  assert.equal(result.amount, expected);
+  assert.equal(sumMoney(...result.rows.map((row) => row.amount)), result.amount);
+});
+
+test('archive and billing presentation changes do not affect staff debts, source records or other overview totals', () => {
+  const event = billingEvent(1, 100, { billingStatus: 'invoiced', assignments: services[0].assignments });
+  const overview = buildBalanceOverview({ services: [event], period });
+  const before = structuredClone(overview);
+  const result = buildBalanceAttention({ eventRows: overview.eventRows, clients: [billingClient], today });
+  assert.equal(result.unbilled.amount, 0);
+  assert.equal(result.staff.amount, 130);
+  assert.deepEqual(result.overdue, { rows: [], amount: 0 });
+  assert.deepEqual(overview, before);
 });

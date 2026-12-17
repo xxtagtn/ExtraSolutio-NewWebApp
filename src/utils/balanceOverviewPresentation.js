@@ -7,6 +7,8 @@ import { isFinanceReadyEvent } from './financeReadiness.js';
 import { staffAssignmentPaymentTotal } from './staffPayment.js';
 import { staffPaymentRemaining } from './staffAdvances.js';
 import { staffPaymentWorkflowTab } from './staffPaymentWorkflow.js';
+import { clientArchiveState } from './clientFinanceSnapshot.js';
+import { sumMoney } from '../../shared/money.js';
 
 const sum = (rows) => Number(rows.reduce((total, row) => total + row.amount, 0).toFixed(2));
 
@@ -63,17 +65,28 @@ export function buildBalanceAttention({ eventRows = [], invoices = [], clients =
   ));
 
   const readyEvents = eventRows.filter((row) => isFinanceReadyEvent(row.event)).map((row) => ({
-    ...row.event, financial: { ...row.event.financial, revenue: row.revenue },
-  }));
-  const unbilled = buildClientFinancialSummary({ events: readyEvents, invoices, clients })
-    .flatMap((row) => row.events.filter((event) => !event.invoices.some(invoiceIsIssued)).map((event) => ({
-      key: `event:${event.id}`, title: event.name, subtitle: row.clientName, date: event.date,
+    ...row.event,
+    client: clientsById.get(String(row.event.clientId || row.event.client?.id)) || row.event.client,
+    financial: { ...row.event.financial, revenue: row.revenue },
+    invoices: invoices.filter((invoice) => !['cancelled', 'void'].includes(invoice.status)
+      && invoiceEventIds(invoice).includes(Number(row.id))),
+  })).filter((event) => !(event.clientFinance?.archive || clientArchiveState(event, { now: today })).archived);
+  const pendingClients = buildClientFinancialSummary({ events: readyEvents, invoices, clients });
+  const unbilled = pendingClients.flatMap((row) => [
+    ...row.events.filter((event) => event.clientFinance.billingStatus === 'unbilled').map((event) => ({
+      key: `event:${event.id}:${event.billingPeriod.key}`, title: event.name, subtitle: row.clientName, date: event.date,
       amount: event.displayValue, to: `/finance?area=clients&eventId=${event.id}`,
-    })));
+    })),
+    // Keep the fiscal period correction separate from recorded service amounts.
+    ...row.billingVatGroups.filter((group) => group.rounding !== 0).map((group) => ({
+      key: `vat:${group.key}`, title: 'Acerto de IVA do período', subtitle: row.clientName, date: group.end,
+      amount: group.rounding, to: `/finance?area=clients&eventId=${group.eventIds[0]}`,
+    })),
+  ]);
   return {
     overdue: { rows: overdue, amount: sum(overdue) },
     staff: { rows: staff, amount: sum(staff) },
-    unbilled: { rows: unbilled, amount: sum(unbilled) },
+    unbilled: { rows: unbilled, amount: sumMoney(...pendingClients.map((row) => row.pendingBilling)) },
   };
 }
 
