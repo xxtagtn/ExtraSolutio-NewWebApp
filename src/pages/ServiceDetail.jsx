@@ -49,7 +49,7 @@ import { useToast } from '../components/UI/ToastProvider.jsx';
 import { useApi } from '../hooks/useApi.js';
 import { useServiceTeamDraft } from '../hooks/useServiceTeamDraft.js';
 import { buildServiceTeamSavePlan } from '../utils/serviceTeamSavePlan.js';
-import { releasedTeamSlot } from '../utils/releasedTeamSlot.js';
+import { canReleaseTeamSlot, releasedTeamSlot } from '../utils/releasedTeamSlot.js';
 import TeamRowActions from '../components/Services/TeamRowActions.jsx';
 import '../components/Services/serviceSlotRelease.css';
 import { useCollaboratorPickerPosition } from '../hooks/useCollaboratorPickerPosition.js';
@@ -862,7 +862,7 @@ export default function ServiceDetail() {
       await reload({ background: true });
       setSlotAction(null);
       setTeamError('');
-      toast.success(slotAction.released ? 'Lugar retirado da necessidade. O registo cancelado foi preservado.' : 'Lugar reposto na necessidade da equipa.');
+      toast.success(slotAction.released ? 'Lugar retirado da necessidade. O registo e o seu estado foram preservados.' : 'Lugar reposto na necessidade da equipa.');
       if (impact) toast.info(impact);
     } catch (err) {
       setSlotError(err.message || 'Não foi possível alterar a necessidade da equipa.');
@@ -2037,7 +2037,7 @@ export default function ServiceDetail() {
                         >
                           Adiantamentos
                         </button>
-                        {assignment.id && assignment.status === 'cancelled' && hasPermission(user, PERMISSIONS.SERVICES_UPDATE)
+                        {assignment.id && canReleaseTeamSlot(assignment) && hasPermission(user, PERMISSIONS.SERVICES_UPDATE)
                           ? <TeamRowActions name={collaboratorName} released={Boolean(releasedTeamSlot(assignment))}
                             disabled={savingTeam || savingSlot} onSlot={() => openSlotAction(assignment)}
                             onRemove={() => removeTeamRow(assignment.rowKey)} />
@@ -2493,8 +2493,8 @@ export default function ServiceDetail() {
       {slotAction && <Modal title={slotAction.released ? 'Retirar lugar da equipa?' : 'Repor lugar na equipa?'}
         onClose={() => { if (!slotSavingRef.current) setSlotAction(null); }} preventFocusScroll>
         <p>{slotAction.released
-          ? 'Este lugar deixou de ser necessário. A necessidade desta função será reduzida em uma pessoa apenas neste dia. O registo cancelado e o seu histórico serão mantidos.'
-          : 'A necessidade desta função será aumentada em uma pessoa neste dia. O colaborador continua cancelado até definires a substituição ou alterares o seu estado.'}</p>
+          ? 'Este lugar deixou de ser necessário. A necessidade desta função será reduzida em uma pessoa apenas neste dia. O registo, o estado e o seu histórico serão mantidos.'
+          : 'A necessidade desta função será aumentada em uma pessoa neste dia. O estado atual do colaborador será mantido até definires a substituição ou alterares o seu estado.'}</p>
         <p><strong>{slotAction.row.collaborator?.name || 'Colaborador'}</strong> · {slotAction.row.role} · {formatDate(slotAction.row.assignmentDate || service.date)}</p>
         {slotError && <p className="notice" role="alert">{slotError}</p>}
         <div className="form-actions">

@@ -9,6 +9,7 @@ const output = 'node_modules/.cache/service-slot-release';
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
+  for (const status of ['cancelled', 'withdrawn', 'missed_justified', 'missed_unjustified'])
   for (const width of [320, 390, 1440]) {
     const event = { id: 41, name: '38 lugares - regressão', status: 'drafting', statusMode: 'automatic', date: '2026-11-05', endDate: '2026-11-06',
       isContinuous: true, updatedAt: '2026-11-02T12:00:00Z', clientId: 1, client: { id: 1, name: 'SUPREME' },
@@ -16,7 +17,8 @@ try {
       assignmentDrafts: [], externalCosts: [], workLocations: [], totalRevenue: 0,
       assignments: Array.from({ length: 38 }, (_, i) => ({ id: i + 1, collaboratorId: i + 1,
         collaborator: { id: i + 1, name: `Colaborador ${i + 1}` }, role: 'Emp.Mesa', assignmentDate: '2026-11-05',
-        status: i === 37 ? 'cancelled' : 'confirmed', hourlyRate: 8, clientSynced: i < 37, updatedAt: '2026-11-02T12:00:00Z' })),
+        status: i === 37 ? status : 'confirmed', statusReason: i === 37 ? 'Motivo preservado' : null,
+        hourlyRate: 8, clientSynced: i < 37, updatedAt: '2026-11-02T12:00:00Z' })),
     };
     const context = await browser.newContext({ viewport: { width, height: 1000 } });
     await context.addInitScript(() => localStorage.setItem('extrasolutio.auth', JSON.stringify({ token: 'slot-browser-test', user: { id: 1, name: 'QA', role: 'admin' } })));
@@ -30,7 +32,8 @@ try {
         if (url.pathname === '/api/services/41/assignments/38/slot') {
           if (fail) return route.fulfill({ status: 409, json: { message: 'Simulação de conflito: atualiza o evento.' } });
           const released = req.postDataJSON().released, row = event.assignments[37];
-          assert.equal(row.status, 'cancelled');
+          assert.equal(row.status, status);
+          assert.equal(row.statusReason, 'Motivo preservado');
           await new Promise((resolve) => setTimeout(resolve, 100));
           if (released !== Boolean(row.slotRelease)) {
             row.slotRelease = released ? JSON.stringify({ version: 1, releasedAt: '2026-11-02T12:01:00Z', requirement: { ...event.requiredRoles[0] } }) : null;
@@ -49,7 +52,8 @@ try {
     await page.clock.install({ time: new Date('2026-11-02T12:00:00Z') });
     await page.goto(`${base}/services/41?tab=team`);
     const team = page.locator('.service-detail-progress').filter({ has: page.getByText('Equipa', { exact: true }) });
-    await team.getByText('37/37', { exact: true }).waitFor();
+    const originalCoverage = status.startsWith('missed_') ? '38/38' : '37/37';
+    await team.getByText(originalCoverage, { exact: true }).waitFor();
     const actions = () => page.locator('.service-detail-team-row').last().getByRole('button', { name: 'Ações de Colaborador 38', exact: true });
     async function chooseAction(name) {
       await actions().click();
@@ -57,14 +61,14 @@ try {
     }
     const remove = () => chooseAction('Retirar lugar da equipa necessária');
     await actions().waitFor();
-    await page.locator('.service-detail-team-row').last().screenshot({ path: `${output}/cancelled-${width}.png` });
+    await page.locator('.service-detail-team-row').last().screenshot({ path: `${output}/${status}-${width}.png` });
     assert.equal(await page.locator('.service-detail-team-row').last().locator('.service-detail-row-actions button').count(), 1);
     await actions().click();
     const menu = page.getByRole('menu', { name: 'Ações de Colaborador 38', exact: true });
     await menu.waitFor();
     const bounds = await menu.boundingBox();
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y >= 0 && bounds.y + bounds.height <= 1000);
-    await page.screenshot({ path: `${output}/menu-${width}.png` });
+    await page.screenshot({ path: `${output}/menu-${status}-${width}.png` });
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.getByRole('menuitem', { name: 'Remover linha', exact: true }).evaluate((el) => document.activeElement === el), true);
     await page.keyboard.press('Escape');
@@ -85,16 +89,17 @@ try {
     await confirm.evaluate((el) => { el.click(); el.click(); });
     await team.getByText('37/37', { exact: true }).waitFor();
     assert.equal(writes.length, 1);
-    assert.equal(await page.locator('.service-detail-team-row').count(), 38, 'Historical cancelled row is kept');
+    assert.equal(await page.locator('.service-detail-team-row').count(), 38, 'Historical non-working row is kept');
     await page.getByText('Lugar retirado da necessidade', { exact: true }).waitFor();
-    await page.locator('.service-detail-team-row').last().screenshot({ path: `${output}/released-${width}.png` });
-    await team.screenshot({ path: `${output}/team-${width}.png` });
+    await page.locator('.service-detail-team-row').last().screenshot({ path: `${output}/released-${status}-${width}.png` });
+    await team.screenshot({ path: `${output}/team-${status}-${width}.png` });
     await page.reload(); await team.getByText('37/37', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Colaboradores', exact: true }).click();
     await chooseAction('Repor lugar na equipa');
     await page.getByRole('dialog').getByRole('button', { name: 'Repor lugar', exact: true }).click();
-    await team.getByText('37/37', { exact: true }).waitFor();
-    assert.equal(event.assignments[37].status, 'cancelled', 'Restoring need never invents confirmation');
+    await team.getByText(originalCoverage, { exact: true }).waitFor();
+    assert.equal(event.assignments[37].status, status, 'Restoring need never invents confirmation');
+    assert.equal(event.assignments[37].statusReason, 'Motivo preservado');
     fail = true; await remove();
     await page.getByRole('dialog').getByRole('button', { name: 'Retirar lugar', exact: true }).click();
     await page.getByRole('alert').getByText('Simulação de conflito: atualiza o evento.', { exact: true }).waitFor();
@@ -103,6 +108,6 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.deepEqual(errors, []);
     await context.close();
-    console.log(`Release/restore 38th slot, dirty-edit guard, double-click, persistence and failure: ${width}px`);
+    console.log(`${status}: release/restore 38th slot, dirty-edit guard, double-click, persistence and failure: ${width}px`);
   }
 } finally { await browser.close(); }

@@ -31,7 +31,7 @@ before(() => {
 });
 after(async () => { await db.$disconnect(); await applicationDb?.$disconnect(); rmSync(directory, { recursive: true, force: true }); });
 const read = (id) => db.event.findUnique({ where: { id }, include: serviceListInclude });
-async function fixture({ continuous = false, qty = 38, extraDay = false } = {}) {
+async function fixture({ continuous = false, qty = 38, extraDay = false, excludedStatus = 'cancelled' } = {}) {
   const key = ++sequence;
   await db.collaborator.createMany({ data: Array.from({ length: qty }, (_, i) => ({ name: `Slot ${key}/${i}`, email: `slot-${key}-${i}@example.test` })) });
   const collaborators = await db.collaborator.findMany({ where: { email: { startsWith: `slot-${key}-` } }, orderBy: { id: 'asc' } });
@@ -42,7 +42,7 @@ async function fixture({ continuous = false, qty = 38, extraDay = false } = {}) 
       ...(extraDay ? [{ role: 'Bar', qty: 2, agreedRate: 20, day: '2026-11-06' }] : [])]),
     externalCosts: '[]', clientPaymentRecord: '{"version":1,"entries":[]}',
     assignments: { create: collaborators.map((person, i) => ({ collaboratorId: person.id, role: 'Emp.Mesa',
-      assignmentDate: new Date('2026-11-05'), status: i === qty - 1 ? 'cancelled' : 'confirmed', hourlyRate: 8 })) },
+      assignmentDate: new Date('2026-11-05'), status: i === qty - 1 ? excludedStatus : 'confirmed', hourlyRate: 8 })) },
   } });
   const loaded = await read(event.id);
   return { event: loaded, row: loaded.assignments.at(-1) };
@@ -78,16 +78,60 @@ test('continuous events ignore only the explicitly released row, retaining requi
   assert.equal(serviceTeamCoverage(after).missing, 2, 'Other unfilled roles remain unfilled');
 });
 
-test('cancellation creates no fictitious replacement vacancy; both absence statuses retain historical coverage', async () => {
+test('cancellation creates no fictitious replacement vacancy; unreleased absences retain historical coverage', async () => {
   const f = await fixture({ continuous: true, qty: 3 });
   assert.equal(serviceTeamCoverage(f.event).required, 2); assert.equal(serviceTeamCoverage(f.event).missing, 0);
   for (const status of ['missed_justified', 'missed_unjustified']) {
     await db.eventAssignment.update({ where: { id: f.row.id }, data: { status } });
     const event = await read(f.event.id);
     assert.equal(serviceTeamCoverage(event).complete, true);
-    await assert.rejects(release(f), { statusCode: 409 });
+    assert.equal(event.assignments.find((row) => row.id === f.row.id).slotRelease, null);
   }
 });
+
+for (const status of ['withdrawn', 'missed_justified', 'missed_unjustified']) {
+  for (const continuous of [false, true]) {
+    test(`${status}: release/restore preserves history, justification, finance and other days (${continuous ? 'continuous' : 'single-day'})`, async () => {
+      const f = await fixture({ qty: 3, continuous, extraDay: continuous, excludedStatus: status });
+      await db.eventAssignment.update({ where: { id: f.row.id }, data: { statusReason: 'Historical explanation' } });
+      f.event = await read(f.event.id);
+      f.row = f.event.assignments.find((row) => row.id === f.row.id);
+      const before = f.event.assignments.map(({ updatedAt, slotRelease, ...row }) => row);
+      const totals = calculateEventTotals(f.event);
+      const after = await release(f);
+      const coverage = serviceTeamCoverage(after);
+      assert.equal(coverage.covered, 2);
+      assert.equal(coverage.required, continuous ? 4 : 2);
+      assert.equal(coverage.missing, continuous ? 2 : 0);
+      assert.deepEqual(after.assignments.map(({ updatedAt, slotRelease, ...row }) => row), before);
+      assert.ok(releasedTeamSlot(after.assignments.find((row) => row.id === f.row.id)));
+      assert.deepEqual(calculateEventTotals(after), totals, 'Removing a non-working historical place cannot invent costs or wages');
+      assert.equal(serviceDetailMetrics(after).assigned, 2, 'The historical row remains outside hour validation');
+      const roles = JSON.parse(after.requiredRoles);
+      assert.equal(roles.find((role) => role.role === 'Emp.Mesa').qty, 2);
+      if (continuous) assert.equal(roles.find((role) => role.day === '2026-11-06').qty, 2);
+      assert.equal((await release(f)).requiredRoles, after.requiredRoles, 'Repeated release is idempotent');
+      const restored = await change(db, f.event.id, f.row.id, { released: false, now });
+      const row = restored.assignments.find((item) => item.id === f.row.id);
+      assert.equal(row.status, status);
+      assert.equal(row.statusReason, 'Historical explanation');
+      assert.equal(row.slotRelease, null);
+      assert.equal(JSON.parse(restored.requiredRoles).find((role) => role.role === 'Emp.Mesa').qty, 3);
+      assert.deepEqual(serviceTeamCoverage(restored), serviceTeamCoverage(f.event), 'Restoring preserves existing status-specific roster rules');
+    });
+  }
+  test(`${status}: restoring the last released place preserves its function and agreed rate`, async () => {
+    const f = await fixture({ qty: 1, excludedStatus: status });
+    const removed = await release(f);
+    assert.deepEqual(JSON.parse(removed.requiredRoles), []);
+    assert.equal(serviceTeamCoverage(removed).required, 0);
+    assert.equal(serviceTeamCoverage(removed).covered, 0);
+    assert.equal(buildEditableTeamRows(JSON.parse(JSON.stringify(removed))).length, 1);
+    const restored = await change(db, f.event.id, f.row.id, { released: false, now });
+    assert.equal(JSON.parse(restored.requiredRoles)[0].agreedRate, 12);
+    assert.equal(restored.assignments[0].status, status);
+  });
+}
 
 test('repeated release/restore is idempotent and restores the rate even when the last place removed its role', async () => {
   const f = await fixture({ qty: 1 });

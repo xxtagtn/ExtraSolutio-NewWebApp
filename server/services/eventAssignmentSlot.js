@@ -1,5 +1,5 @@
 import { normalizeDailyRoleRequirements } from '../../src/utils/serviceDetail.js';
-import { releasedTeamSlot } from '../../src/utils/releasedTeamSlot.js';
+import { canReleaseTeamSlot, releasedTeamSlot } from '../../src/utils/releasedTeamSlot.js';
 import { eventDayKey, isAssignmentOnCancelledDay } from '../../src/utils/eventCancelledDays.js';
 import { assertEventRevenueEditable } from '../utils/eventInvoiceProtection.js';
 import { assertStaffTravelConfiguration } from '../utils/staffTravelProtection.js';
@@ -31,7 +31,7 @@ export async function setEventAssignmentSlotReleased(db, eventId, assignmentId, 
           || (assignmentUpdatedAt && stamp(assignment.updatedAt) !== stamp(assignmentUpdatedAt))) {
           reject('A equipa foi alterada entretanto. Atualiza o evento e tenta novamente.');
         }
-        if (assignment.status !== 'cancelled') reject('Marca o colaborador como Cancelado e guarda a equipa antes de retirar o lugar.');
+        if (!canReleaseTeamSlot(assignment)) reject('Marca o colaborador como Cancelado, Desmarcou ou Faltou e guarda a equipa antes de retirar o lugar.');
         if (isAssignmentOnCancelledDay(assignment, event)) reject('Reativa o dia antes de alterar a necessidade de equipa.');
         await assertEventRevenueEditable(tx, event.id, event.invoices, event);
         const requirements = normalizeDailyRoleRequirements({ ...event,

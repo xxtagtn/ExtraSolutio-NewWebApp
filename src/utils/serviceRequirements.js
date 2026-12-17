@@ -13,7 +13,9 @@ import { isInactiveAssignmentStatus } from '../../shared/assignmentStatus.js';
 // Derive the active plan without rewriting the original quantities or rates.
 function roleRequirementsExcluding(event, roles, assignments, isExcluded) {
   const requirements = activeEventRequiredRoles(event, roles);
-  const excluded = activeEventAssignments(event, assignments)
+  // Released places have already been removed from the persisted requirements.
+  const activeAssignments = activeEventAssignments(event, assignments).filter((row) => !releasedTeamSlot(row));
+  const excluded = activeAssignments
     .filter((row) => (row.collaboratorId || row.collaborator?.id) && isExcluded(row));
   if (!excluded.length) return requirements;
   const days = activeEventDayKeys(event);
@@ -36,7 +38,7 @@ function roleRequirementsExcluding(event, roles, assignments, isExcluded) {
     removed.set(key, (removed.get(key) || 0) + 1);
   }
   const activeByRole = new Map();
-  for (const assignment of activeEventAssignments(event, assignments)) {
+  for (const assignment of activeAssignments) {
     if (!(assignment.collaboratorId || assignment.collaborator?.id) || isExcluded(assignment)) continue;
     const key = keyForAssignment(assignment);
     if (key) activeByRole.set(key, (activeByRole.get(key) || 0) + 1);
