@@ -146,3 +146,80 @@ test('uses custom action button labels in timeline items', () => {
 
   assert.equal(overview.todayItems[0].actionLabel, 'Preparar');
 });
+
+test('counts distinct confirmed collaborators across services today without changing source records', () => {
+  const services = [
+    { id: 1, date: '2026-06-30', assignments: [
+      { collaboratorId: 1, status: 'confirmed' },
+      { collaboratorId: '1', status: 'confirmed' },
+      { collaborator: { id: 2 }, status: 'confirmed', checkOut: '13:00' },
+      { collaboratorId: 3, status: 'pending_confirmation' },
+      ...['cancelled', 'withdrawn', 'transferred', 'missed_justified', 'missed_unjustified', 'missed']
+        .map((status, i) => ({ collaboratorId: i + 10, status })),
+      { status: 'confirmed', id: 99 },
+      { collaboratorId: 0, status: 'confirmed' },
+      { collaboratorId: -1, status: 'confirmed' },
+    ] },
+    { id: 2, date: '2026-06-30', assignments: [
+      { collaboratorId: 1, status: 'confirmed' },
+      { collaboratorId: 4, status: 'confirmed' },
+    ] },
+    { id: 3, date: '2026-06-30', assignments: [{ collaboratorId: 8, status: 'pending_confirmation' }] },
+    { id: 4, date: '2026-06-30', status: 'cancelled', assignments: [{ collaboratorId: 9, status: 'confirmed' }] },
+    { id: 5, date: '2026-07-01', assignments: [{ collaboratorId: 5, status: 'confirmed' }] },
+    { id: 6, date: '2026-06-29', assignments: [{ collaboratorId: 6, status: 'confirmed' }] },
+  ];
+  const before = structuredClone(services);
+  const result = buildDashboardCommandCenter({ services }, { today });
+  assert.deepEqual(result.kpis.staffToday, { value: 3, serviceCount: 2 });
+  assert.equal(result.kpis.eventsToday.value, 3);
+  assert.deepEqual(services, before);
+});
+
+test('counts only the current assignment day of continuous services, including legacy date fields', () => {
+  const services = [
+    { id: 1, date: '2026-06-01', endDate: '2026-07-10', isContinuous: true, assignments: [
+      { collaboratorId: 1, status: 'confirmed', assignmentDate: '2026-06-30' },
+      { collaboratorId: 1, status: 'confirmed', assignmentDate: '2026-07-01' },
+      { collaboratorId: 2, status: 'confirmed', workDate: '2026-06-30' },
+      { collaboratorId: 3, status: 'confirmed', date: '2026-06-30' },
+      { collaboratorId: 4, status: 'confirmed', assignmentDate: '2026-06-29' },
+      { collaboratorId: 5, status: 'confirmed', assignmentDate: '2026-07-01' },
+      { collaboratorId: 6, status: 'confirmed' },
+    ] },
+    { id: 2, date: '2026-06-01', endDate: '2026-07-10', isContinuous: true,
+      cancelledDays: JSON.stringify([{ date: '2026-06-30' }]),
+      assignments: [{ collaboratorId: 7, status: 'confirmed', assignmentDate: '2026-06-30' }] },
+    { id: 3, date: '2026-06-01', endDate: '2026-07-10', isContinuous: true,
+      cancelledDays: ['2026-06-29'],
+      assignments: [{ collaboratorId: 8, status: 'confirmed', assignmentDate: '2026-06-30' }] },
+  ];
+  assert.deepEqual(buildDashboardCommandCenter({ services }, { today }).kpis.staffToday,
+    { value: 4, serviceCount: 2 });
+  assert.deepEqual(buildDashboardCommandCenter({ services }, { today: new Date('2026-07-01T00:10:00') }).kpis.staffToday,
+    { value: 2, serviceCount: 1 });
+});
+
+test('shows zero for empty days and removes collaborators when confirmation or day cancellation changes', () => {
+  assert.deepEqual(buildDashboardCommandCenter({}, { today }).kpis.staffToday, { value: 0, serviceCount: 0 });
+  const service = { id: 1, date: '2026-06-30', assignments: [{ collaboratorId: 1, status: 'confirmed' }] };
+  const count = () => buildDashboardCommandCenter({ services: [service] }, { today }).kpis.staffToday;
+  assert.deepEqual(count(), { value: 1, serviceCount: 1 });
+  service.assignments[0].status = 'transferred';
+  assert.deepEqual(count(), { value: 0, serviceCount: 0 });
+  service.assignments[0].status = 'confirmed';
+  assert.deepEqual(count(), { value: 1, serviceCount: 1 });
+  service.cancelledDays = ['2026-06-30'];
+  assert.deepEqual(count(), { value: 0, serviceCount: 0 });
+});
+
+test('uses the service date across a month boundary, without requiring clock-in or excluding completed shifts', () => {
+  const services = [{ date: '2026-06-30', startTime: '22:00', endTime: '02:00', assignments: [
+    { collaboratorId: 1, status: 'confirmed', checkIn: '22:00' },
+    { collaboratorId: 2, status: 'confirmed', checkIn: null, checkOut: null },
+    { collaboratorId: 3, status: 'confirmed', checkIn: '19:00', checkOut: '21:00' },
+  ] }];
+  assert.deepEqual(buildDashboardCommandCenter({ services }, { today }).kpis.staffToday, { value: 3, serviceCount: 1 });
+  assert.deepEqual(buildDashboardCommandCenter({ services }, { today: new Date('2026-07-01T00:10:00') }).kpis.staffToday,
+    { value: 0, serviceCount: 0 });
+});

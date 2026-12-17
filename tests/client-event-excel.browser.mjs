@@ -117,6 +117,7 @@ try {
     await page.getByRole('button', { name: 'Selecionar eventos', exact: true }).click();
     await check(1).check();
     await page.locator('.finance-client-filter select').selectOption('client:1');
+    await bar.waitFor({ state: 'detached' });
     assert.equal(await bar.count(), 0); assert.equal(await check(1).count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
     assert.deepEqual(writes, []); assert.deepEqual(errors, []);

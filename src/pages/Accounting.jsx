@@ -21,6 +21,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import Badge from '../components/UI/Badge.jsx';
 import { clientBillingDuration, clientHourBillingLabel, clientHourBillingSummaryLabel } from '../utils/clientHourBilling.js';
 import Card from '../components/UI/Card.jsx';
+import CommunicationPagination from '../components/UI/CommunicationPagination.jsx';
 import { clientPaymentSummary } from '../utils/clientPayment.js';
 import { clientBillingAdjustment } from '../utils/clientPaymentTotal.js';
 import { clientFinancialState } from '../utils/clientFinancialState.js';
@@ -71,6 +72,7 @@ import {
   buildClientFinancialSummary,
 } from '../utils/clientFinancialSummary.js';
 import { paginateItems } from '../utils/pagination.js';
+import { readFinanceTablePageSize, saveFinanceTablePageSize } from '../utils/financeTablePageSize.js';
 import {
   calculateFinancialMargin,
   isBillableEventAssignment,
@@ -944,6 +946,9 @@ function ClientFinancialWorkspace({
   updatingInvoiceId,
   updatingClientAdjustmentEventId,
 }) {
+  const { user } = useAuth();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(() => readFinanceTablePageSize(user?.id, 'clients'));
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [exportBusy, setExportBusy] = useState(false);
@@ -956,6 +961,9 @@ function ClientFinancialWorkspace({
   const visibleRows = selectedClientKey === 'all'
     ? rows
     : rows.filter((row) => row.key === selectedClientKey);
+  const pagination = paginateItems(visibleRows, page, pageSize);
+  useEffect(() => { setPage(pagination.currentPage); }, [pagination.currentPage]);
+  useEffect(() => { setPage(1); }, [period, selectedClientKey, pageSize]);
   const eligible = new Map();
   if (canExport) for (const row of visibleRows) {
     for (const event of row.events) {
@@ -1101,7 +1109,7 @@ function ClientFinancialWorkspace({
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map((row) => {
+              {pagination.items.map((row) => {
                 const isExpanded = expandedClientKey === row.key;
                 return (
                   <Fragment key={row.key}>
@@ -1151,6 +1159,20 @@ function ClientFinancialWorkspace({
           {!visibleRows.length ? <p className="muted finance-client-empty">Sem clientes com movimentos no período selecionado.</p> : null}
         </div>
       )}
+      {!selectedRow && visibleRows.length > 0 ? (
+        <CommunicationPagination
+          label="Paginação dos clientes no Financeiro"
+          payload={{ total: pagination.totalItems, totalPages: pagination.totalPages, page: pagination.currentPage }}
+          page={pagination.currentPage}
+          pageSize={pageSize}
+          loading={false}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(saveFinanceTablePageSize(user?.id, 'clients', size));
+            setPage(1);
+          }}
+        />
+      ) : null}
     </section>
   );
 }
@@ -1195,6 +1217,8 @@ export default function Accounting() {
   const [managedEventId, setManagedEventId] = useState(null);
   const [archiveMonth, setArchiveMonth] = useState(() => `${new Date().getFullYear()}-00`);
   const [archiveClientId, setArchiveClientId] = useState('all');
+  const [archivePage, setArchivePage] = useState(1);
+  const [archivePageSize, setArchivePageSize] = useState(() => readFinanceTablePageSize(user?.id, 'archive'));
   const [staffFilters, setStaffFilters] = useState({ eventId: 'all', collaboratorId: 'all', date: '' });
   const [staffPaymentTab, setStaffPaymentTab] = useState('unpaid');
   const [staffPaymentSearch, setStaffPaymentSearch] = useState('');
@@ -1570,6 +1594,12 @@ export default function Accounting() {
     () => archivedClientRows.filter((row) => archiveClientId === 'all' || String(row.id) === archiveClientId),
     [archiveClientId, archivedClientRows],
   );
+  const archivePagination = useMemo(
+    () => paginateItems(archiveRows, archivePage, archivePageSize),
+    [archiveRows, archivePage, archivePageSize],
+  );
+  useEffect(() => { setArchivePage(archivePagination.currentPage); }, [archivePagination.currentPage]);
+  useEffect(() => { setArchivePage(1); }, [archiveMonth, archiveClientId, archivePageSize]);
   const exportableArchive = useMemo(() => {
     const result = new Map();
     if (!canExportFinance || activeArea !== 'archive') return result;
@@ -3013,7 +3043,7 @@ export default function Accounting() {
                 </tr>
               </thead>
               <tbody>
-                {archiveRows.map((client) => {
+                {archivePagination.items.map((client) => {
                   const isExpanded = expandedArchiveClientId === client.rowId;
                   const groupedEventIds = new Set(
                     client.billingGroups.flatMap((group) => group.events.map((event) => Number(event.id))),
@@ -3111,6 +3141,20 @@ export default function Accounting() {
             </table>
             {!archiveRows.length ? <p className="muted">Sem serviços pagos no arquivo para os filtros selecionados.</p> : null}
           </div>
+          {archiveRows.length > 0 ? (
+            <CommunicationPagination
+              label="Paginação do arquivo no Financeiro"
+              payload={{ total: archivePagination.totalItems, totalPages: archivePagination.totalPages, page: archivePagination.currentPage }}
+              page={archivePagination.currentPage}
+              pageSize={archivePageSize}
+              loading={loading}
+              onPageChange={setArchivePage}
+              onPageSizeChange={(size) => {
+                setArchivePageSize(saveFinanceTablePageSize(user?.id, 'archive', size));
+                setArchivePage(1);
+              }}
+            />
+          ) : null}
         </Card>
       ) : null}
 

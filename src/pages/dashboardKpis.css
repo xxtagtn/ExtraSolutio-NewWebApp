@@ -1,0 +1,62 @@
+.command-kpi-grid--staff-today {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.command-kpi-grid--staff-today .command-kpi {
+  grid-template-columns: 50px minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px 16px;
+  min-height: 154px;
+}
+
+.command-kpi-grid--staff-today .command-kpi__icon {
+  width: 50px;
+  height: 50px;
+}
+
+.command-kpi-grid--staff-today .command-kpi span {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.command-kpi-grid--staff-today .command-kpi strong {
+  font-size: 34px;
+}
+
+.command-kpi-grid--staff-today .command-kpi:last-child strong {
+  font-size: 30px;
+}
+
+.command-kpi-grid--staff-today .command-kpi small {
+  font-size: 11px;
+}
+
+@media (max-width: 1799px) {
+  .command-kpi-grid--staff-today {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .command-kpi-grid--staff-today .command-kpi:last-child {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 1100px) {
+  .command-kpi-grid--staff-today {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .command-kpi-grid--staff-today {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .command-kpi-grid--staff-today .command-kpi {
+    min-height: 124px;
+  }
+
+  .command-kpi-grid--staff-today .command-kpi:last-child {
+    grid-column: auto;
+  }
+}

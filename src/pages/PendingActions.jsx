@@ -24,6 +24,7 @@ import { buildDashboardCommandCenter } from '../utils/dashboardCommandCenter.js'
 import { date, money } from '../utils/formatters.js';
 import { buildPendingActions } from '../utils/pendingActions.js';
 import { splitDocumentSnoozes } from '../../shared/dashboardDocumentSnooze.js';
+import './dashboardKpis.css';
 
 const SNOOZE_PATH = '/notifications/dashboard-documents';
 const EMPTY_SNOOZES = [];
@@ -135,8 +136,22 @@ export default function PendingActions() {
     SNOOZE_PATH, EMPTY_SNOOZES, { enabled: canSnooze, revalidateOnFocus: true },
   );
   const [expiryClock, setExpiryClock] = useState(Date.now);
+  const [dashboardDay, setDashboardDay] = useState(() => new Date());
   const [showSearch, setShowSearch] = useState(false);
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    const refreshDay = () => {
+      const now = new Date();
+      setDashboardDay((current) => current.toDateString() === now.toDateString() ? current : now);
+    };
+    const timer = window.setInterval(refreshDay, 60000);
+    window.addEventListener('focus', refreshDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshDay);
+    };
+  }, []);
 
   const actions = useMemo(
     () => buildPendingActions({ services, collaborators, budgets, invoices }),
@@ -157,8 +172,8 @@ export default function PendingActions() {
   }, [nextExpiry, expiryClock, reloadCollaborators]);
 
   const overview = useMemo(
-    () => buildDashboardCommandCenter({ services, collaborators, budgets, invoices, actions: pending }),
-    [pending, budgets, collaborators, invoices, services],
+    () => buildDashboardCommandCenter({ services, collaborators, budgets, invoices, actions: pending }, { today: dashboardDay }),
+    [pending, budgets, collaborators, invoices, services, dashboardDay],
   );
 
   const loading = loadingServices || loadingCollaborators || loadingBudgets || loadingInvoices;
@@ -200,12 +215,19 @@ export default function PendingActions() {
 
       {error ? <p className="notice">{error}</p> : null}
 
-      <section className="command-kpi-grid" aria-label="Resumo operacional">
+      <section className="command-kpi-grid command-kpi-grid--staff-today" aria-label="Resumo operacional">
         <KpiCard
           icon={CalendarDays}
           label="Eventos hoje"
           value={overview.kpis.eventsToday.value}
           tone="accent"
+        />
+        <KpiCard
+          icon={UsersRound}
+          label="Colaboradores a trabalhar hoje"
+          value={overview.kpis.staffToday.value}
+          detail={`Confirmados em ${overview.kpis.staffToday.serviceCount} ${overview.kpis.staffToday.serviceCount === 1 ? 'serviço' : 'serviços'}`}
+          tone="success"
         />
         <KpiCard
           icon={UsersRound}

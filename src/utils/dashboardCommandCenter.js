@@ -5,6 +5,7 @@ import { isFinanceReadyEvent } from './financeReadiness.js';
 import { serviceTeamCoverage } from './serviceTeamCoverage.js';
 import {
   activeEventAssignments,
+  assignmentEventDay,
   isEventDayCancelled,
 } from './eventCancelledDays.js';
 
@@ -88,6 +89,26 @@ function billableAssignments(service) {
 function confirmedAssignments(service) {
   return billableAssignments(service)
     .filter((assignment) => normalized(assignment?.status) === 'confirmed');
+}
+
+function workingStaffSummary(services, day) {
+  const targetDay = dateKey(day);
+  const collaboratorIds = new Set();
+  let serviceCount = 0;
+
+  for (const service of services) {
+    let hasStaff = false;
+    for (const assignment of confirmedAssignments(service)) {
+      if (assignmentEventDay(assignment, service) !== targetDay) continue;
+      const collaboratorId = Number(assignment.collaboratorId || assignment.collaborator?.id);
+      if (!Number.isInteger(collaboratorId) || collaboratorId <= 0) continue;
+      collaboratorIds.add(collaboratorId);
+      hasStaff = true;
+    }
+    if (hasStaff) serviceCount += 1;
+  }
+
+  return { value: collaboratorIds.size, serviceCount };
 }
 
 function pendingStaffCount(service) {
@@ -251,6 +272,7 @@ export function buildDashboardCommandCenter(data = {}, options = {}) {
         value: todayServices.length,
         delta: todayServices.length - yesterdayServices.length,
       },
+      staffToday: workingStaffSummary(todayServices, today),
       staffPending: {
         value: staffPending,
         delta: staffPending - yesterdayStaffPending,
