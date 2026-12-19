@@ -5,17 +5,21 @@ import Modal from '../UI/Modal.jsx';
 import { ASSIGNMENT_STATUS_OPTIONS, assignmentStatusKey, assignmentStatusReason } from '../../../shared/assignmentStatus.js';
 import './assignmentStatus.css';
 
-export default function AssignmentStatusSelect({ assignment, onChange, disabled = false, name = '' }) {
+export default function AssignmentStatusSelect({ assignment, onChange, disabled = false, name = '', onEditingChange }) {
   const [editing, setEditing] = useState(false);
   const key = assignmentStatusKey(assignment.status);
   const reason = assignmentStatusReason(assignment.status, assignment.statusReason);
   const supportsReason = ['withdrawn', 'missed', 'cancelled'].includes(key);
   const title = key === 'withdrawn' ? 'Desmarcação' : key === 'missed' ? 'Registar falta' : 'Cancelamento';
-  const close = () => setEditing(false);
+  const changeEditing = (next) => {
+    setEditing(next);
+    onEditingChange?.(next);
+  };
+  const close = () => changeEditing(false);
 
   function selectStatus(value) {
+    changeEditing(['withdrawn', 'missed', 'cancelled'].includes(value));
     onChange({ status: value === 'missed' ? 'missed_unjustified' : value, statusReason: null });
-    setEditing(['withdrawn', 'missed', 'cancelled'].includes(value));
   }
 
   return <>
@@ -27,7 +31,7 @@ export default function AssignmentStatusSelect({ assignment, onChange, disabled 
       </select>
       {supportsReason && !disabled && <button type="button" className="icon-button assignment-status-edit"
         aria-label={name ? `Editar justificação de ${name}` : 'Editar justificação'} title="Editar justificação"
-        onClick={() => setEditing(true)}><Pencil size={13} /></button>}
+        onClick={() => changeEditing(true)}><Pencil size={13} /></button>}
     </span>
     {editing && createPortal(<Modal title={title} onClose={close} preventFocusScroll>
       <div className="assignment-status-dialog">

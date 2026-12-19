@@ -64,8 +64,9 @@ try {
       return route.fulfill({ json: [] });
     });
     await page.goto(`${base}/services/${event.id}?tab=team`);
+    await page.getByLabel('Estado da lista de colaboradores', { exact: true }).selectOption('all');
     const rows = page.locator('.service-detail-team-row'); await rows.first().waitFor();
-    const status = (i) => rows.nth(i).locator('.assignment-status-control select');
+    const status = (i) => page.locator(`[data-team-row-key="assignment-${original[i].id}"] .assignment-status-control select`);
     assert.deepEqual(await status(0).locator('option').allTextContents(), ['A aguardar', 'Confirmado', 'Cancelado', 'Desmarcou', 'Transferido', 'Faltou']);
     const save = async (i, expected, reason) => {
       const response = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/assignments/${original[i].id}` && response.request().method() === 'PUT');
@@ -114,7 +115,7 @@ try {
     await status(6).selectOption('transferred'); assert.equal(await page.getByRole('dialog').count(), 0);
     await save(6, 'transferred', null);
     assert.equal(await rows.count(), 8);
-    assert.deepEqual(await rows.evaluateAll((elements) => elements.map((row) => row.classList.contains('service-detail-team-row--confirmed'))),
+    assert.deepEqual(await page.evaluate((ids) => ids.map((id) => document.querySelector(`[data-team-row-key="assignment-${id}"]`).classList.contains('service-detail-team-row--confirmed')), original.map((row) => row.id)),
       [true, false, false, false, false, false, false, true], 'Only confirmed placements retain the green row highlight');
     const source = await db.event.findUnique({ where: { id: event.id }, include: { assignments: true } });
     assert.equal(serviceTeamCoverage(source).covered, 4); assert.equal(serviceTeamCoverage(source).required, 4);
@@ -126,7 +127,8 @@ try {
     assert.deepEqual(source.assignments.find((row) => row.id === original[7].id), original[7]);
     assert.deepEqual(await db.event.findUnique({ where: { id: controlEvent.id } }), controlEvent);
     await page.reload(); await page.getByRole('button', { name: 'Colaboradores', exact: true }).click(); await rows.first().waitFor();
-    assert.deepEqual(await rows.locator('.assignment-status-control select').evaluateAll((elements) => elements.map((element) => element.value)),
+    await page.getByLabel('Estado da lista de colaboradores', { exact: true }).selectOption('all');
+    assert.deepEqual(await page.evaluate((ids) => ids.map((id) => document.querySelector(`[data-team-row-key="assignment-${id}"] .assignment-status-control select`).value), original.map((row) => row.id)),
       ['confirmed', 'cancelled', 'withdrawn', 'withdrawn', 'missed', 'missed', 'transferred', 'confirmed']);
     assert.equal(await status(2).getAttribute('title'), withdrawalReason);
     assert.equal(await status(4).getAttribute('title'), 'Emergência familiar.');
@@ -171,6 +173,7 @@ try {
     await page.screenshot({ path: `${output}/transfer-costs-${width}.png`, fullPage: true });
     for (const excludedStatus of ['cancelled', 'withdrawn', 'missed_justified', 'missed_unjustified']) {
       await page.goto(`${base}/services/${forecast.id}?tab=team`); await rows.first().waitFor();
+      await page.getByLabel('Estado da lista de colaboradores', { exact: true }).selectOption('all');
       await rows.last().locator('.assignment-status-control select').selectOption(excludedStatus.startsWith('missed_') ? 'missed' : excludedStatus);
       const reasonDialog = page.getByRole('dialog'); await reasonDialog.waitFor();
       if (excludedStatus === 'missed_justified') await reasonDialog.getByLabel('Com justificação', { exact: true }).check();

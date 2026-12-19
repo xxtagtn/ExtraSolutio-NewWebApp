@@ -51,7 +51,10 @@ import { useServiceTeamDraft } from '../hooks/useServiceTeamDraft.js';
 import { buildServiceTeamSavePlan } from '../utils/serviceTeamSavePlan.js';
 import { canReleaseTeamSlot, releasedTeamSlot } from '../utils/releasedTeamSlot.js';
 import TeamRowActions from '../components/Services/TeamRowActions.jsx';
+import TeamHistorySection from '../components/Services/TeamHistorySection.jsx';
 import '../components/Services/serviceSlotRelease.css';
+import '../components/Services/serviceTeamPresentation.css';
+import { isTeamHistoryRow, presentTeamGroups, TEAM_LIST_STATUS_OPTIONS } from '../utils/serviceTeamPresentation.js';
 import { useCollaboratorPickerPosition } from '../hooks/useCollaboratorPickerPosition.js';
 import { useAuth } from '../hooks/useAuth.jsx';
 import { hasPermission, PERMISSIONS } from '../utils/accessPermissions.js';
@@ -317,6 +320,9 @@ export default function ServiceDetail() {
   const [roleManagerOpen, setRoleManagerOpen] = useState(false);
   const [workLocationManagerOpen, setWorkLocationManagerOpen] = useState(false);
   const [workLocationFilter, setWorkLocationFilter] = useState('all');
+  const [teamListSearch, setTeamListSearch] = useState('');
+  const [teamListStatus, setTeamListStatus] = useState('current');
+  const [editingTeamStatus, setEditingTeamStatus] = useState(null);
   const [newWorkLocationName, setNewWorkLocationName] = useState('');
   const [workLocationBusy, setWorkLocationBusy] = useState(false);
   const [workLocationError, setWorkLocationError] = useState('');
@@ -418,7 +424,7 @@ export default function ServiceDetail() {
     return counts;
   }, [currentDayAssignedRows, validWorkLocationIds]);
   const teamWorkLocationsEnabled = Boolean(service?.workLocationsEnabled);
-  const visibleAssignmentGroups = useMemo(() => {
+  const locationAssignmentGroups = useMemo(() => {
     if (!teamWorkLocationsEnabled || workLocationFilter === 'all') return assignmentGroups;
     return assignmentGroups
       .map((group) => ({
@@ -431,6 +437,11 @@ export default function ServiceDetail() {
       }))
       .filter((group) => group.rows.length);
   }, [assignmentGroups, teamWorkLocationsEnabled, validWorkLocationIds, workLocationFilter]);
+  const visibleAssignmentGroups = useMemo(() => presentTeamGroups(locationAssignmentGroups, {
+    search: teamListSearch, status: teamListStatus, collaborators, editing: editingTeamStatus,
+  }), [locationAssignmentGroups, teamListSearch, teamListStatus, collaborators, editingTeamStatus]);
+  const teamListFiltered = Boolean(teamListSearch.trim() || teamListStatus !== 'current');
+  const visibleTeamCount = visibleAssignmentGroups.reduce((total, group) => total + group.visibleCount, 0);
   const teamTotals = useMemo(() => {
     const rows = assignmentGroups.flatMap((group) => group.rows);
     const assignedRows = rows.filter((row) => row.collaboratorId && !releasedTeamSlot(row) && !isInactiveAssignmentStatus(row.status));
@@ -800,6 +811,12 @@ export default function ServiceDetail() {
     setRoleManagerOpen(false);
     setWorkLocationFilter('all');
   }, [currentDay]);
+
+  useEffect(() => {
+    setTeamListSearch('');
+    setTeamListStatus('current');
+    setEditingTeamStatus(null);
+  }, [serviceId]);
 
   useEffect(() => {
     if (activeTeamCollaboratorPickerKey === null) return undefined;
@@ -1179,6 +1196,8 @@ export default function ServiceDetail() {
       setTeamError('Adiciona primeiro a função necessária para este dia.');
       return;
     }
+    setTeamListSearch('');
+    setTeamListStatus('current');
     const requirement = currentDayRoles.find((item) => normalizedRoleKey(item.role) === normalizedRoleKey(role));
     if (!requirement) {
       const shouldAdd = window.confirm(
@@ -1817,10 +1836,30 @@ export default function ServiceDetail() {
               ) : null}
             </div>
           ) : null}
+          {!currentDayCancelled && assignmentGroups.length > 0 ? <div className="service-team-filters">
+            <label>
+              <span>Pesquisar colaborador</span>
+              <input type="search" value={teamListSearch} placeholder="Nome ou NIF do colaborador"
+                aria-label="Pesquisar colaborador na equipa" onChange={(event) => {
+                  setTeamListSearch(event.target.value);
+                  setCollapsedRoles(new Set());
+                }} />
+            </label>
+            <label>
+              <span>Estado</span>
+              <select value={teamListStatus} aria-label="Estado da lista de colaboradores" onChange={(event) => {
+                setTeamListStatus(event.target.value);
+                setCollapsedRoles(new Set());
+              }}>
+                {TEAM_LIST_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+            <span className="service-team-filters-count" role="status">{visibleTeamCount} {visibleTeamCount === 1 ? 'colaborador na lista' : 'colaboradores na lista'}</span>
+          </div> : null}
           {currentDayCancelled ? null : <div className="service-detail-team">
             {visibleAssignmentGroups.map((group) => {
               const roleCollapsed = collapsedRoles.has(group.role);
-              const activeSlots = group.rows.filter((row) => !releasedTeamSlot(row) && !isInactiveAssignmentStatus(row.status));
+              const activeSlots = group.rows.filter((row) => !isTeamHistoryRow(row));
               return (
               <section key={group.role} className={`service-detail-role${roleCollapsed ? ' service-detail-role--collapsed' : ''}`}>
                 <header>
@@ -1844,7 +1883,7 @@ export default function ServiceDetail() {
                     Sincronizado {activeSlots.filter((row) => row.clientSynced).length}/{activeSlots.length}
                   </span>
                   <div className="service-detail-role-actions">
-                    <span>{group.rows.length} linha(s)</span>
+                    <span>{group.currentTotal} na equipa{group.historyTotal ? ` · ${group.historyTotal} no histórico` : ''}</span>
                     <button
                       className="secondary-button"
                       type="button"
@@ -1871,7 +1910,8 @@ export default function ServiceDetail() {
                     <span>Adiantamentos</span>
                     <span>Ações</span>
                   </div>
-                  {group.rows.map((assignment) => {
+                  {[{ key: 'current', rows: group.currentRows }, { key: 'history', rows: group.historyRows }].map((section) => {
+                    const content = section.rows.map((assignment) => {
                     const selectedCollaborator = (collaborators || []).find(
                       (collaborator) => String(collaborator.id) === String(assignment.collaboratorId),
                     ) || assignment.collaborator;
@@ -1891,7 +1931,7 @@ export default function ServiceDetail() {
                     ].filter(Boolean).join(' ');
                     return (
                       <Fragment key={rowKey}>
-                      <div className={rowClasses}>
+                      <div className={rowClasses} data-team-row-key={rowKey}>
                         <div className="service-detail-team-collaborator">
                           <span className="service-detail-field-label">Colaborador</span>
                           <div className="service-collab-picker">
@@ -2011,6 +2051,8 @@ export default function ServiceDetail() {
                       <label>
                         <span>Estado</span>
                         <AssignmentStatusSelect assignment={assignment} name={collaboratorName}
+                          onEditingChange={(editing) => setEditingTeamStatus(editing
+                            ? { rowKey: assignment.rowKey, history: isTeamHistoryRow(assignment) } : null)}
                           disabled={Boolean(releasedTeamSlot(assignment))} onChange={(patch) => updateTeamRow(assignment.rowKey, patch)} />
                         {releasedTeamSlot(assignment) && <small>Lugar retirado da necessidade</small>}
                       </label>
@@ -2105,6 +2147,14 @@ export default function ServiceDetail() {
                       ) : null}
                       </Fragment>
                     );
+                    });
+                    return section.key === 'history'
+                      ? section.rows.length > 0 && <TeamHistorySection key={`${currentDay}:${group.role}:history`}
+                        count={section.rows.length} summary={group.historySummary}
+                        openKey={group.historyOpen ? `${teamListStatus}:${teamListSearch.trim()}` : ''}>
+                        {content}
+                      </TeamHistorySection>
+                      : <Fragment key="current">{content}</Fragment>;
                   })}
                 </div> : null}
               </section>
@@ -2123,10 +2173,12 @@ export default function ServiceDetail() {
             {assignmentGroups.length && !visibleAssignmentGroups.length ? (
               <div className="service-detail-empty-team">
                 <EmptyState
-                  icon={MapPin}
-                  title="Sem colaboradores neste local"
-                  description="Nao existem colaboradores atribuidos ao local selecionado neste dia."
-                  action={<button className="secondary-button" type="button" onClick={() => setWorkLocationFilter('all')}>Ver todos os locais</button>}
+                    icon={teamListFiltered ? Users : MapPin}
+                    title={teamListFiltered ? 'Sem colaboradores para estes filtros' : 'Sem colaboradores neste local'}
+                    description={teamListFiltered ? 'Não foram encontrados registos neste dia com o nome, NIF e estado selecionados.' : 'Nao existem colaboradores atribuidos ao local selecionado neste dia.'}
+                    action={<button className="secondary-button" type="button" onClick={() => {
+                      setTeamListSearch(''); setTeamListStatus('current'); setWorkLocationFilter('all');
+                    }}>{teamListFiltered ? 'Limpar filtros' : 'Ver todos os locais'}</button>}
                 />
               </div>
             ) : null}

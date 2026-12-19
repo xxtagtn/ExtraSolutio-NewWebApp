@@ -51,6 +51,7 @@ try {
     const page = await context.newPage(); page.on('pageerror', (error) => errors.push(error.message));
     await page.clock.install({ time: new Date('2026-11-02T12:00:00Z') });
     await page.goto(`${base}/services/41?tab=team`);
+    await page.getByLabel('Estado da lista de colaboradores', { exact: true }).selectOption('all');
     const team = page.locator('.service-detail-progress').filter({ has: page.getByText('Equipa', { exact: true }) });
     const originalCoverage = status.startsWith('missed_') ? '38/38' : '37/37';
     await team.getByText(originalCoverage, { exact: true }).waitFor();
@@ -95,6 +96,7 @@ try {
     await team.screenshot({ path: `${output}/team-${status}-${width}.png` });
     await page.reload(); await team.getByText('37/37', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Colaboradores', exact: true }).click();
+    await page.getByLabel('Estado da lista de colaboradores', { exact: true }).selectOption('all');
     await chooseAction('Repor lugar na equipa');
     await page.getByRole('dialog').getByRole('button', { name: 'Repor lugar', exact: true }).click();
     await team.getByText(originalCoverage, { exact: true }).waitFor();

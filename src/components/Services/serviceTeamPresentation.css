@@ -1,0 +1,72 @@
+.service-team-filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 13px 14px;
+  margin: 16px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.service-team-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.service-team-filters label:first-child { flex: 1; max-width: 440px; }
+.service-team-filters label:nth-child(2) { flex: 0 1 225px; }
+.service-team-filters input,
+.service-team-filters select {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.service-team-filters-count {
+  margin-left: auto;
+  padding-bottom: 11px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.service-team-history { border-top: 1px solid var(--line); background: var(--panel); }
+.service-team-history > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 75px;
+  padding: 16px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.service-team-history > summary::-webkit-details-marker { display: none; }
+.service-team-history > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.service-team-history-chevron { flex-shrink: 0; color: var(--muted); transform: rotate(-90deg); }
+.service-team-history[open] > summary .service-team-history-chevron { transform: none; }
+.service-team-history-heading { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 6px; }
+.service-team-history-heading strong { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.service-team-history-heading small { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.service-team-history-action { flex-shrink: 0; color: var(--accent); font-size: 12px; }
+
+@media (max-width: 760px) {
+  .service-team-filters { flex-wrap: wrap; }
+  .service-team-filters label:first-child { flex-basis: 100%; max-width: none; }
+  .service-team-filters label:nth-child(2) { flex: 1; }
+  .service-team-filters-count { flex-basis: 100%; padding-bottom: 0; margin-left: 0; }
+  .service-team-history > summary { flex-wrap: wrap; gap: 8px; padding: 14px 12px; }
+  .service-team-history-heading strong { flex-wrap: wrap; font-size: 13px; }
+  .service-team-history-action { flex-basis: 100%; padding-left: 25px; }
+}
