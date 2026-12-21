@@ -63,6 +63,13 @@ export function useApi(path, fallback = [], { enabled = true, revalidateOnFocus 
     return load({ background }).done;
   }, [load, path]);
 
+  const updateData = useCallback((update) => {
+    // Discard a read that started before the confirmed local write.
+    requestRef.current += 1;
+    setData(update);
+    setLoading(false);
+  }, []);
+
   useEffect(() => {
     if (!enabled || !revalidateOnFocus) return undefined;
     const refresh = () => { if (document.visibilityState === 'visible') reload({ background: true }); };
@@ -74,5 +81,5 @@ export function useApi(path, fallback = [], { enabled = true, revalidateOnFocus 
     };
   }, [enabled, reload, revalidateOnFocus]);
 
-  return { data: enabled ? data : fallback, loading: enabled && loading, error: enabled ? error : '', reload };
+  return { data: enabled ? data : fallback, loading: enabled && loading, error: enabled ? error : '', reload, updateData };
 }

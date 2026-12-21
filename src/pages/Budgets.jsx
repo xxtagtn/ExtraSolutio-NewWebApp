@@ -1196,7 +1196,7 @@ export default function Budgets() {
                         <strong>Dia {idx + 1}</strong>
                         <button type="button" className="icon-button icon-button--danger" onClick={() => removeEventDay(idx)}><Trash2 size={15} /></button>
                       </header>
-                      <div className="budget-category-grid">
+                      <div className="budget-category-grid budget-event-day-grid">
                         <label>Data<input type="date" value={day.date} onChange={(event) => updateEventDay(idx, { date: event.target.value })} /></label>
                         <label>Local<input value={day.location} onChange={(event) => updateEventDay(idx, { location: event.target.value })} /></label>
                         <label>Nº convidados<input type="number" min="0" value={day.guestsCount} onChange={(event) => updateEventDay(idx, { guestsCount: event.target.value })} /></label>

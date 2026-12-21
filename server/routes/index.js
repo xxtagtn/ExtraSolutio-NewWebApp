@@ -107,6 +107,8 @@ import { updateClientFinancialMetadata } from '../services/clientFinancialMetada
 import { settleClientInvoice } from '../services/clientInvoiceSettlement.js';
 import { saveStaffPaymentAdjustment } from '../services/staffPaymentAdjustment.js';
 import { saveStaffPaymentDeferral } from '../services/staffPaymentDeferral.js';
+import { saveStaffInternalNote, visibleStaffInternalNote } from '../services/staffInternalNote.js';
+import { canEditStaffInternalNote } from '../../src/utils/staffPaymentNotes.js';
 import { staffAdjustmentGainInvalidated } from '../../src/utils/staffAdjustmentGain.js';
 
 export const apiRouter = Router();
@@ -303,6 +305,10 @@ function maskAssignmentForRole(assignment, user) {
     ...assignment,
     collaborator: maskCollaboratorForRole(assignment.collaborator, user),
   };
+  if (Object.hasOwn(assignment, 'internalStaffNote')) {
+    output.paymentNotes = visibleStaffInternalNote(assignment);
+    delete output.internalStaffNote;
+  }
   if (!canViewFinancialData(user)) {
     for (const field of financialAssignmentFields) {
       if (field in output) output[field] = null;
@@ -429,6 +435,9 @@ async function normalizeAssignmentCreate(input) {
 async function normalizeAssignmentUpdate(input, existing) {
   assertReleasedSlotUpdate(input, existing);
   const data = normalizeAssignment(input);
+  if (data.collaboratorId !== undefined && data.collaboratorId !== existing?.collaboratorId && existing?.internalStaffNote != null) {
+    data.internalStaffNote = '';
+  }
   if (data.status !== undefined && data.status !== existing?.status && input.statusReason === undefined
     && !(['missed_justified', 'missed_unjustified'].includes(data.status) && ['missed_justified', 'missed_unjustified'].includes(existing?.status))) {
     data.statusReason = null;
@@ -1063,6 +1072,13 @@ apiRouter.put('/assignments/:id/payment-deferral', financeUpdatePayments, asyncH
   const row = await saveStaffPaymentDeferral(prisma, req.params.id, req.body ?? {});
   if (!row) return res.status(404).json({ message: 'Registo não encontrado.' });
   return res.json(maskAssignmentForRole(row, req.user));
+}));
+
+apiRouter.put('/assignments/:id/internal-note', asyncHandler(async (req, res) => {
+  if (!canEditStaffInternalNote(req.user)) return res.status(403).json({ message: 'Sem permissão para editar notas internas.' });
+  const note = await saveStaffInternalNote(prisma, req.params.id, req.body?.paymentNotes, req.body?.collaboratorId);
+  if (!note) return res.status(404).json({ message: 'Registo não encontrado.' });
+  return res.json(note);
 }));
 
 apiRouter.put('/assignments/bulk', assignmentsWrite, asyncHandler(async (req, res) => {

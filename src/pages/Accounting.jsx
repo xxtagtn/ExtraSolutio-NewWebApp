@@ -6,7 +6,6 @@ import {
   FileText,
   FileSpreadsheet,
   Landmark,
-  NotebookPen,
   Pencil,
   Plus,
   ReceiptText,
@@ -104,7 +103,8 @@ import {
   staffPaymentTiming,
   validatedClientScheduleLabel,
 } from '../utils/staffPayment.js';
-import { hasPaymentNotes, normalizePaymentNotes } from '../utils/staffPaymentNotes.js';
+import StaffInternalNote, { StaffInternalNoteButton } from '../components/UI/StaffInternalNote.jsx';
+import { canEditStaffInternalNote, updateServiceStaffNote } from '../utils/staffPaymentNotes.js';
 import {
   countStaffPaymentTabs,
   sumStaffPaymentTabs,
@@ -1203,7 +1203,7 @@ export default function Accounting() {
     && hasPermission(user, PERMISSIONS.FINANCE_VIEW_VALUES);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { data: services, loading, error, reload } = useApi('/services', [], { revalidateOnFocus: true });
+  const { data: services, loading, error, reload, updateData: updateServices } = useApi('/services', [], { revalidateOnFocus: true });
   const { data: invoices, reload: reloadInvoices } = useApi('/invoices', []);
   const { data: clients } = useApi('/clients', []);
   const { data: transactions, reload: reloadTransactions } = useApi('/transactions', []);
@@ -1233,6 +1233,7 @@ export default function Accounting() {
   const [bulkPaymentDate, setBulkPaymentDate] = useState(todayIso());
   const [bulkUpdatingPayments, setBulkUpdatingPayments] = useState(false);
   const [paymentNotesAssignment, setPaymentNotesAssignment] = useState(null);
+  const canEditInternalNote = canEditStaffInternalNote(user);
   const [paymentDeferral, setPaymentDeferral] = useState(null);
   const [paymentDeferralSaving, setPaymentDeferralSaving] = useState(false);
   const [paymentDeferralError, setPaymentDeferralError] = useState('');
@@ -1240,9 +1241,6 @@ export default function Accounting() {
   const [staffAdjustment, setStaffAdjustment] = useState(null);
   const [savingStaffAdjustment, setSavingStaffAdjustment] = useState(false);
   const [staffAdjustmentError, setStaffAdjustmentError] = useState('');
-  const [paymentNotesDraft, setPaymentNotesDraft] = useState('');
-  const [paymentNotesOverrides, setPaymentNotesOverrides] = useState({});
-  const [savingPaymentNotes, setSavingPaymentNotes] = useState(false);
   const [expandedEventId, setExpandedEventId] = useState(null);
   const [expandedClientId, setExpandedClientId] = useState(null);
   const [expandedArchiveClientId, setExpandedArchiveClientId] = useState(null);
@@ -2331,35 +2329,6 @@ export default function Accounting() {
       await reload({ background: true });
     } finally {
       setUpdatingClientAdjustmentEventId(null);
-    }
-  }
-
-  function openPaymentNotes(assignment) {
-    setPaymentNotesAssignment(assignment);
-    setPaymentNotesDraft(paymentNotesOverrides[assignment.id] ?? assignment.paymentNotes ?? '');
-  }
-
-  function closePaymentNotes() {
-    if (savingPaymentNotes) return;
-    setPaymentNotesAssignment(null);
-    setPaymentNotesDraft('');
-  }
-
-  async function savePaymentNotes() {
-    if (!paymentNotesAssignment) return;
-    setSavingPaymentNotes(true);
-    try {
-      const paymentNotes = normalizePaymentNotes(paymentNotesDraft);
-      await api(`/assignments/${paymentNotesAssignment.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ paymentNotes }),
-      });
-      setPaymentNotesOverrides((prev) => ({ ...prev, [paymentNotesAssignment.id]: paymentNotes || '' }));
-      setPaymentNotesAssignment(null);
-      setPaymentNotesDraft('');
-      reload();
-    } finally {
-      setSavingPaymentNotes(false);
     }
   }
 
@@ -3467,7 +3436,6 @@ export default function Accounting() {
                                   <tbody>
                                     {group.assignments.map((assignment) => {
                       const draft = paymentDraftFor(assignment);
-                      const paymentNotes = paymentNotesOverrides[assignment.id] ?? assignment.paymentNotes ?? '';
                       const paymentAssignment = { ...assignment, paymentStatus: draft.paymentStatus || assignment.paymentStatus };
                       const workflowTab = staffPaymentWorkflowTab(paymentAssignment);
                       const awaitingValidation = workflowTab === 'awaiting_validation';
@@ -3504,16 +3472,8 @@ export default function Accounting() {
                         <div className="finance-staff-name">
                           <div className="finance-staff-name__line">
                             <span>{assignment.collaborator?.shortName || assignment.collaborator?.name || '-'}</span>
-                            <button
-                              type="button"
-                              className={`icon-button finance-note-button ${hasPaymentNotes(paymentNotes) ? 'finance-note-button--active' : ''}`}
-                              title={hasPaymentNotes(paymentNotes) ? 'Consultar notas internas' : 'Adicionar nota interna'}
-                              aria-label={hasPaymentNotes(paymentNotes) ? 'Consultar notas internas' : 'Adicionar nota interna'}
-                              onClick={() => openPaymentNotes(assignment)}
-                            >
-                              <NotebookPen size={14} />
-                              {hasPaymentNotes(paymentNotes) ? <span className="finance-note-indicator" aria-hidden="true" /> : null}
-                            </button>
+                            {canEditInternalNote && <StaffInternalNoteButton assignment={assignment}
+                              onClick={() => setPaymentNotesAssignment(assignment)} />}
                           </div>
                           {assignment.collaborator?.includeVat ? <Badge tone="warning">Inclui IVA 23%</Badge> : null}
                         </div>
@@ -4052,33 +4012,9 @@ export default function Accounting() {
         </Modal>
       ) : null}
       {paymentNotesAssignment ? (
-        <Modal title="Notas internas do pagamento" onClose={closePaymentNotes}>
-          <div className="resource-form finance-payment-notes-form">
-            <div className="finance-payment-notes-context">
-              <span className="finance-payment-notes-context__icon" aria-hidden="true">
-                <NotebookPen size={18} />
-              </span>
-              <div>
-                <strong>{paymentNotesAssignment.collaborator?.shortName || paymentNotesAssignment.collaborator?.name || '-'}</strong>
-                <span>{paymentNotesAssignment.event?.name || '-'}</span>
-              </div>
-            </div>
-            <div className="finance-payment-notes-editor">
-              <textarea
-                autoFocus
-                value={paymentNotesDraft}
-                placeholder="Escreva aqui as notas internas deste pagamento..."
-                onChange={(event) => setPaymentNotesDraft(event.target.value)}
-              />
-            </div>
-            <footer className="form-actions form-actions--save-cancel finance-payment-notes-actions">
-              <button className="secondary-button" type="button" onClick={closePaymentNotes} disabled={savingPaymentNotes}>Cancelar</button>
-              <button className="command-button" type="button" onClick={savePaymentNotes} disabled={savingPaymentNotes}>
-                {savingPaymentNotes ? 'A guardar...' : 'Guardar'}
-              </button>
-            </footer>
-          </div>
-        </Modal>
+        <StaffInternalNote assignment={paymentNotesAssignment}
+          onSaved={(saved) => updateServices((current) => updateServiceStaffNote(current, paymentNotesAssignment.eventId, saved))}
+          onClose={() => setPaymentNotesAssignment(null)} />
       ) : null}
     </div>
   );

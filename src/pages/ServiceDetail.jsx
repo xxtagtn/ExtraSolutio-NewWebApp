@@ -41,6 +41,8 @@ import { receiptMovements, receiptCanDelete, receiptTypeLabels } from '../utils/
 import { clientReceiptTaxSummary } from '../utils/clientReceiptTax.js';
 import { clientPaymentAdjustment, paymentFinancialSnapshot } from '../utils/clientPaymentAdjustment.js';
 import Modal from '../components/UI/Modal.jsx';
+import StaffInternalNote, { StaffInternalNoteButton } from '../components/UI/StaffInternalNote.jsx';
+import { canEditStaffInternalNote, updateServiceStaffNote } from '../utils/staffPaymentNotes.js';
 import ExternalCostsEditor from '../components/Finance/ExternalCostsEditor.jsx';
 import { clientBillingDuration } from '../utils/clientHourBilling.js';
 import EmptyState from '../components/UI/EmptyState.jsx';
@@ -309,7 +311,7 @@ export default function ServiceDetail() {
   const toast = useToast();
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { data: services, loading, error, reload } = useApi('/services', [], { revalidateOnFocus: true });
+  const { data: services, loading, error, reload, updateData: updateServices } = useApi('/services', [], { revalidateOnFocus: true });
   const { data: collaborators } = useApi('/collaborators?light=1', []);
   const service = useMemo(
     () => services.find((item) => String(item.id) === String(serviceId)),
@@ -323,6 +325,9 @@ export default function ServiceDetail() {
   const [teamListSearch, setTeamListSearch] = useState('');
   const [teamListStatus, setTeamListStatus] = useState('current');
   const [editingTeamStatus, setEditingTeamStatus] = useState(null);
+  const [internalNoteAssignment, setInternalNoteAssignment] = useState(null);
+  const canEditInternalNote = canEditStaffInternalNote(user);
+  const savedAssignmentsById = useMemo(() => new Map((service?.assignments || []).map((assignment) => [assignment.id, assignment])), [service]);
   const [newWorkLocationName, setNewWorkLocationName] = useState('');
   const [workLocationBusy, setWorkLocationBusy] = useState(false);
   const [workLocationError, setWorkLocationError] = useState('');
@@ -1917,6 +1922,9 @@ export default function ServiceDetail() {
                     ) || assignment.collaborator;
                     const collaboratorName = rowDisplayName(assignment, activeCollaborators);
                     const collaboratorNif = selectedCollaborator?.nif || '-';
+                    const savedRow = savedAssignmentsById.get(assignment.id);
+                    const noteRow = canEditInternalNote && savedRow
+                      && String(savedRow.collaboratorId) === String(assignment.collaboratorId) ? savedRow : null;
                     const rowHours = rowDurationHours(assignment, service);
                     const advances = advanceRows(assignment.advancePayments);
                     const salaryAdvanceTotal = staffAdvancesTotal(advances);
@@ -1935,6 +1943,7 @@ export default function ServiceDetail() {
                         <div className="service-detail-team-collaborator">
                           <span className="service-detail-field-label">Colaborador</span>
                           <div className="service-collab-picker">
+                            <div className="service-team-collaborator-line">
                             <button
                               type="button"
                               className={`service-collab-trigger ${assignment.clientSynced ? 'service-collab-trigger--synced' : ''}`}
@@ -1944,6 +1953,9 @@ export default function ServiceDetail() {
                               <CollaboratorAvatar row={assignment} />
                               <span>{assignment.collaboratorId ? collaboratorName : 'Por atribuir'}</span>
                             </button>
+                            {noteRow && <StaffInternalNoteButton assignment={noteRow}
+                              onClick={() => setInternalNoteAssignment({ ...noteRow, event: { id: service.id, name: service.name, date: service.date } })} />}
+                            </div>
                             {assignment.collaboratorId ? <small className="service-detail-team-nif">NIF: {collaboratorNif}</small> : null}
                           {activeTeamCollaboratorPickerKey === assignment.rowKey ? (
                             <div
@@ -2542,6 +2554,9 @@ export default function ServiceDetail() {
         </Card>
       ) : null}
 
+      {internalNoteAssignment && <StaffInternalNote assignment={internalNoteAssignment}
+        onSaved={(saved) => updateServices((current) => updateServiceStaffNote(current, internalNoteAssignment.eventId, saved))}
+        onClose={() => setInternalNoteAssignment(null)} />}
       {slotAction && <Modal title={slotAction.released ? 'Retirar lugar da equipa?' : 'Repor lugar na equipa?'}
         onClose={() => { if (!slotSavingRef.current) setSlotAction(null); }} preventFocusScroll>
         <p>{slotAction.released

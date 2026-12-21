@@ -3360,6 +3360,12 @@ th {
   gap: 10px;
 }
 
+@media (min-width: 901px) {
+  .budget-category-grid.budget-event-day-grid {
+    grid-template-columns: 138px minmax(0, 1fr) 108px repeat(2, 92px);
+  }
+}
+
 .budget-category-grid label,
 .budget-generated-text {
   display: grid;
@@ -9532,6 +9538,26 @@ th {
   background: #ef4444;
 }
 
+.staff-internal-note-preview {
+  position: fixed;
+  z-index: 240;
+  visibility: hidden;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: min(240px, calc(100dvh - 16px));
+  overflow: auto;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 35%);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .finance-payment-notes-form {
   min-width: min(520px, calc(100vw - 48px));
   gap: 0;
@@ -9600,6 +9626,18 @@ th {
   padding: 14px 18px;
   border-top: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.018);
+}
+
+.staff-internal-note-form .finance-payment-notes-editor textarea {
+  min-height: 120px;
+}
+
+.staff-internal-note-form .finance-payment-notes-actions {
+  flex-wrap: wrap;
+}
+
+.staff-internal-note-clear {
+  margin-right: auto;
 }
 
 .finance-row-vat td {

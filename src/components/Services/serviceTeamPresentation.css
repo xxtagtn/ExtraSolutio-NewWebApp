@@ -70,3 +70,19 @@
   .service-team-history-heading strong { flex-wrap: wrap; font-size: 13px; }
   .service-team-history-action { flex-basis: 100%; padding-left: 25px; }
 }
+.service-team-collaborator-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.service-team-collaborator-line .service-collab-trigger {
+  flex: 1;
+  min-width: 0;
+}
+
+.service-team-collaborator-line .finance-note-button {
+  flex: 0 0 34px;
+  height: 34px;
+}

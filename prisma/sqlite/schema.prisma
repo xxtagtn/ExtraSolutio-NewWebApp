@@ -456,6 +456,7 @@ model EventAssignment {
   paymentAdjustment Decimal   @default(0)
   paymentAdjustmentGain Decimal?
   paymentNotes   String?
+  internalStaffNote String?
   advancePayments String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
