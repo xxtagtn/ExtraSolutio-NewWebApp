@@ -2,6 +2,7 @@ import {
   roundedBillableHours,
   roundedClockTime,
 } from './serviceFinance.js';
+import { plannedAssignmentSchedule } from './eventScheduleInheritance.js';
 
 function timeMinutes(value) {
   const match = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
@@ -65,10 +66,7 @@ function roundingImpact(times = {}) {
 }
 
 export function resolvePlannedTimes(assignment = {}, event = {}) {
-  return {
-    plannedCheckIn: assignment.plannedCheckIn || event.startTime || '',
-    plannedCheckOut: assignment.plannedCheckOut || event.endTime || '',
-  };
+  return plannedAssignmentSchedule(assignment, event);
 }
 
 export function assessTimeTolerance(times = {}) {

@@ -82,6 +82,22 @@ test('the same link previews future confirmed services and changes the active mo
   assert.deepEqual(november.services.map((s) => s.assignmentId), [nov.id]);
 });
 
+test('permanent links show different planned clocks on consecutive event days', async () => {
+  const f = await fixture();
+  await db.event.update({ where: { id: f.event.id }, data: { date: new Date('2026-12-24'),
+    endDate: new Date('2026-12-25'), isContinuous: true, startTime: '18:30', endTime: '00:30' } });
+  const firstDay = await f.add('2026-12-24', { plannedCheckIn: '18:30', plannedCheckOut: '00:30' });
+  const secondDay = await f.add('2026-12-25', { plannedCheckIn: '11:30', plannedCheckOut: null });
+  const state = await read(db, f.link.token, { now: at('2026-12-23') });
+  assert.deepEqual(state.services.map(({ assignmentId, startTime, endTime }) => [assignmentId, startTime, endTime]),
+    [[firstDay.id, '18:30', '00:30'], [secondDay.id, '11:30', '']]);
+  await db.eventAssignment.update({ where: { id: firstDay.id }, data: { checkIn: '18:30', checkOut: '00:30' } });
+  const active = await read(db, f.link.token, { now: at('2026-12-25', '11:45') });
+  const row = active.active.services.find(service => service.assignmentId === secondDay.id);
+  assert.equal(row.plannedCheckOut, '');
+  assert.equal((await db.eventAssignment.findUnique({ where: { id: secondDay.id } })).plannedCheckOut, null);
+});
+
 test('November permanent links show December and later years without broadening monthly punching access', async () => {
   const f = await fixture(), now = at('2026-11-26');
   const current = await f.add('2026-11-26');

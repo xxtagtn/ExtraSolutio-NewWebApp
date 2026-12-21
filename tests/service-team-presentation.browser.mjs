@@ -17,9 +17,11 @@ try {
       status, statusReason: status === 'withdrawn' ? 'Imprevisto pessoal' : null, role: 'Emp.Mesa',
       assignmentDate: '2026-12-17', hourlyRate: 8, plannedCheckIn: '11:00', plannedCheckOut: '16:00', clientSynced: true }));
     assignments.push({ ...assignments[3], id: 9, collaboratorId: 9, collaborator: { id: 9, name: 'Bar histórico', nif: '399999999' }, role: 'Bar' },
-      { ...assignments[0], id: 10, collaboratorId: 10, collaborator: { id: 10, name: 'Outro dia' }, role: 'Bar', assignmentDate: '2026-12-18' });
+      { ...assignments[0], id: 10, collaboratorId: 10, collaborator: { id: 10, name: 'Outro dia' }, role: 'Bar',
+        assignmentDate: '2026-12-18', plannedCheckOut: null });
     const event = { id: 41, name: 'Organização da equipa', clientId: 1, client: { id: 1, name: 'Cliente QA' },
       date: '2026-12-17', endDate: '2026-12-18', isContinuous: true, status: 'drafting', statusMode: 'automatic',
+      startTime: '18:30', endTime: '00:30',
       requiredRoles: [{ role: 'Emp.Mesa', qty: 8, day: '2026-12-17', agreedRate: 12 },
         { role: 'Bar', qty: 1, day: '2026-12-17', agreedRate: 12 }, { role: 'Bar', qty: 1, day: '2026-12-18', agreedRate: 12 }],
       assignments, assignmentDrafts: [], externalCosts: [], workLocations: [], totalRevenue: 492, totalCost: 160 };
@@ -80,6 +82,7 @@ try {
     await page.getByRole('button', { name: /18\/12/ }).click();
     await filters.getByText('1 colaborador na lista', { exact: true }).waitFor();
     await visibleRows.getByText('Outro dia', { exact: true }).waitFor();
+    assert.equal(await visibleRows.locator('.service-detail-hours-value').textContent(), '—');
     await page.getByRole('button', { name: /17\/12/ }).click();
     await state.selectOption('current');
     assert.equal(await page.locator('.service-detail-progress-grid').innerText(), totals);

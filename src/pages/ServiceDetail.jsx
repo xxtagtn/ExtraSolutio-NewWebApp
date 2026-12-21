@@ -75,6 +75,7 @@ import { createEmptyExternalCost, normalizeExternalCosts } from '../utils/extern
 import { externalCostRowsForEditing, validateExternalCostDraft } from '../utils/externalCostEditing.js';
 import { isEventDayCancelled } from '../utils/eventCancelledDays.js';
 import { eventFinancialImpactMessage } from '../utils/eventFinancialImpact.js';
+import { eventScheduleDefaultsForAssignment } from '../utils/eventScheduleInheritance.js';
 import { downloadEventAttendanceExcel } from '../utils/eventAttendanceExcel.js';
 import { date, durationHours, money } from '../utils/formatters.js';
 import {
@@ -258,9 +259,10 @@ function collaboratorOptionLabel(collaborator) {
 }
 
 function rowDurationHours(row, service) {
+  const defaults = eventScheduleDefaultsForAssignment(row, service);
   return roundedBillableHours(
-    row.plannedCheckIn || row.checkIn || service?.startTime,
-    row.plannedCheckOut || row.checkOut || service?.endTime,
+    row.plannedCheckIn || row.checkIn || defaults.startTime,
+    row.plannedCheckOut || row.checkOut || defaults.endTime,
   );
 }
 

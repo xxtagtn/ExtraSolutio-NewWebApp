@@ -23,6 +23,7 @@ import { staffCarAdvancesTotal } from '../../src/utils/staffAdvances.js';
 import { staffPaymentTotal } from '../../src/utils/staffPayment.js';
 import { staffTravelCompensation } from '../../src/utils/staffTravel.js';
 import { effectiveFinancialRoleRequirements } from '../../src/utils/serviceRequirements.js';
+import { eventScheduleDefaultsForAssignment, eventScheduleDefaultsForDay } from '../../src/utils/eventScheduleInheritance.js';
 
 function numberValue(value) {
   return decimalValue(value) || 0;
@@ -123,7 +124,8 @@ export function calculateEventTotals(event = {}, assignments = event.assignments
 
   for (const assignment of billableAssignments) {
     const clientHours = clientBillingChargeHours(assignment, event);
-    const staffHours = staffPaymentHours(assignment, event.startTime, event.endTime);
+    const defaults = eventScheduleDefaultsForAssignment(assignment, event);
+    const staffHours = staffPaymentHours(assignment, defaults.startTime, defaults.endTime);
     const clientRate = clientRateForAssignment(assignment, event);
     const staffRate = numberValue(assignment.hourlyRate);
     const explicitStaffTotal = numberValue(assignment.totalPay);
@@ -141,10 +143,11 @@ export function calculateEventTotals(event = {}, assignments = event.assignments
   }
 
   for (const requirement of vacancies) {
+    const defaults = eventScheduleDefaultsForDay(event, requirement.day, Boolean(requirement.start || requirement.end));
     const plannedHours = Math.max(
       clientBillingClockHours(
-        requirement.start || event.startTime,
-        requirement.end || event.endTime,
+        requirement.start || defaults.startTime,
+        requirement.end || defaults.endTime,
         event, { day: requirement.day },
       ),
       numberValue(event.minimumHoursSnapshot),

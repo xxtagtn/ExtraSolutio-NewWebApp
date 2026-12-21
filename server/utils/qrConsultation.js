@@ -1,11 +1,11 @@
 import { eventStartInstant } from './eventTime.js';
 import { qrUsageWindow } from './qrCheckins.js';
+import { plannedAssignmentSchedule } from '../../src/utils/eventScheduleInheritance.js';
 
 export const QR_CONSULTATION_DAYS = 31;
 
 export function publicQrPlannedSchedule(assignment = {}, event = {}) {
-  return { plannedCheckIn: assignment.plannedCheckIn || event.startTime || '',
-    plannedCheckOut: assignment.plannedCheckOut || event.endTime || '' };
+  return plannedAssignmentSchedule(assignment, event);
 }
 
 export function qrConsultationAccess({ event = {}, assignment = {}, now = new Date(), timeZone = process.env.APP_TIMEZONE || 'Europe/Lisbon' } = {}) {

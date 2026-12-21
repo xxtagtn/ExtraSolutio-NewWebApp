@@ -2,6 +2,7 @@ import { activeEventAssignments, eventDayKey } from './eventCancelledDays.js';
 import { billableEventAssignments } from './eventFinancialRules.js';
 import { durationHours } from './formatters.js';
 import { clientChargeHours, clientRealHours, decimalValue, roundedBillableHours } from './serviceFinance.js';
+import { eventScheduleDefaultsForAssignment } from './eventScheduleInheritance.js';
 
 export const CLIENT_HOUR_BILLING_OPTIONS = [
   { value: 'rounded', label: 'Arredondamento atual · 30 minutos' },
@@ -48,8 +49,9 @@ export function clientBillingRealHours(assignment = {}, event = {}) {
 }
 
 export function clientBillingChargeHours(assignment = {}, event = {}) {
+  const defaults = eventScheduleDefaultsForAssignment(assignment, event);
   if (clientHourBillingMode(event, assignment) !== 'minute') {
-    return clientChargeHours(assignment, event.startTime, event.endTime, event.minimumHoursSnapshot);
+    return clientChargeHours(assignment, defaults.startTime, defaults.endTime, event.minimumHoursSnapshot);
   }
   const minimum = Math.max(0, decimalValue(event.minimumHoursSnapshot) || 0);
   for (const [start, end] of [
@@ -61,7 +63,7 @@ export function clientBillingChargeHours(assignment = {}, event = {}) {
   }
   const explicit = decimalValue(assignment.clientBillableHours) || 0;
   if (explicit > 0) return Math.max(Math.round(explicit * 60) / 60, minimum);
-  for (const [start, end] of [[assignment.plannedCheckIn, assignment.plannedCheckOut], [event.startTime, event.endTime]]) {
+  for (const [start, end] of [[assignment.plannedCheckIn, assignment.plannedCheckOut], [defaults.startTime, defaults.endTime]]) {
     if (complete(start, end)) return Math.max(clientBillingClockHours(start, end, event, assignment), minimum);
   }
   const worked = decimalValue(assignment.hoursWorked) || 0;

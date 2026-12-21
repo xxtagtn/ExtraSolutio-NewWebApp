@@ -4,6 +4,7 @@ import { requiredStaffTotal } from './serviceRequirements.js';
 import { isExternalOnlyService } from './externalServiceWorkflow.js';
 import { serviceTeamCoverage } from './serviceTeamCoverage.js';
 import { releasedTeamSlot } from './releasedTeamSlot.js';
+import { eventScheduleDefaultsForDay } from './eventScheduleInheritance.js';
 
 import { NON_BILLABLE_ASSIGNMENT_STATUS_CODES } from '../../shared/assignmentStatus.js';
 const NON_BILLABLE_ASSIGNMENT_STATUSES = new Set(NON_BILLABLE_ASSIGNMENT_STATUS_CODES);
@@ -322,13 +323,15 @@ function editableRowFromDraft(draft = {}) {
 }
 
 function emptyEditableTeamRow(event = {}, required = {}, index = 0) {
+  const assignmentDate = rowDateKeyForRequirement(event, required);
+  const defaults = eventScheduleDefaultsForDay(event, assignmentDate, Boolean(required.start || required.end));
   return {
-    rowKey: `required-${required.role}-${rowDateKeyForRequirement(event, required) || 'single'}-${index}`,
+    rowKey: `required-${required.role}-${assignmentDate || 'single'}-${index}`,
     role: required.role,
     collaboratorId: '',
-    assignmentDate: rowDateKeyForRequirement(event, required),
-    plannedCheckIn: required.start || event.startTime || '',
-    plannedCheckOut: required.end || event.endTime || '',
+    assignmentDate,
+    plannedCheckIn: required.start || defaults.startTime,
+    plannedCheckOut: required.end || defaults.endTime,
     hourlyRate: '',
     workLocationId: '',
     status: 'pending_confirmation',
@@ -341,13 +344,17 @@ function emptyEditableTeamRow(event = {}, required = {}, index = 0) {
 export function createManualTeamRow(event = {}, { role = MANUAL_TEAM_ROLE, selectedDay = '', rowKey = '' } = {}) {
   const normalizedRole = role || MANUAL_TEAM_ROLE;
   const assignmentDate = event.isContinuous ? dateKey(selectedDay || event.date) : '';
+  const requirement = event.isContinuous
+    ? roleRequirementsForDay(event, assignmentDate).find((item) => roleKey(item.role) === roleKey(normalizedRole))
+    : null;
+  const defaults = eventScheduleDefaultsForDay(event, assignmentDate, Boolean(requirement?.start || requirement?.end));
   return {
     rowKey: rowKey || `manual-${normalizedRole}-${assignmentDate || 'single'}-${Date.now()}`,
     role: normalizedRole,
     collaboratorId: '',
     assignmentDate,
-    plannedCheckIn: event.startTime || '',
-    plannedCheckOut: event.endTime || '',
+    plannedCheckIn: requirement?.start || defaults.startTime,
+    plannedCheckOut: requirement?.end || defaults.endTime,
     hourlyRate: '',
     workLocationId: '',
     status: 'pending_confirmation',

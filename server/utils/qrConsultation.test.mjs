@@ -48,3 +48,16 @@ test('public planned times come only from assignment or event, never punches or 
   assert.deepEqual(publicQrPlannedSchedule({ checkIn: '07:02', checkOut: '15:03' }), { plannedCheckIn: '', plannedCheckOut: '' });
   assert.deepEqual(assignment, before);
 });
+test('a later event day does not inherit the first day checkout', () => {
+  const event = { isContinuous: true, date: new Date('2026-12-24'), endDate: new Date('2026-12-25'),
+    startTime: '18:30', endTime: '00:30' };
+  assert.deepEqual(publicQrPlannedSchedule({ assignmentDate: new Date('2026-12-24') }, event),
+    { plannedCheckIn: '18:30', plannedCheckOut: '00:30' });
+  assert.deepEqual(publicQrPlannedSchedule({ assignmentDate: new Date('2026-12-25'), plannedCheckIn: '11:30',
+    plannedCheckOut: null, checkOut: '17:00' }, event), { plannedCheckIn: '11:30', plannedCheckOut: '' });
+  assert.deepEqual(publicQrPlannedSchedule({ assignmentDate: new Date('2026-12-25'), plannedCheckIn: '11:30',
+    plannedCheckOut: '17:00' }, event), { plannedCheckIn: '11:30', plannedCheckOut: '17:00' });
+  assert.deepEqual(publicQrPlannedSchedule({ assignmentDate: new Date('2026-12-25') },
+    { ...event, requiredRoles: JSON.stringify([{ day: '2026-12-25', role: 'Emp.Mesa' }]) }),
+  { plannedCheckIn: '', plannedCheckOut: '' });
+});

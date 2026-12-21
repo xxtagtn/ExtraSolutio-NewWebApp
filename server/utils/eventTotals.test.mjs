@@ -269,3 +269,22 @@ test('does not multiply explicit continuous-day requirements a second time', () 
   assert.equal(totals.billableHours, 15);
   assert.equal(totals.totalRevenue, 210);
 });
+test('later-day rows without an exit do not contribute invented billable hours or staff costs', () => {
+  const date = '2026-12-24';
+  const first = { assignmentDate: date, collaboratorId: 1, role: 'Emp.Mesa', status: 'confirmed',
+    plannedCheckIn: '18:30', plannedCheckOut: '00:30', hourlyRate: 8 };
+  const second = { ...first, assignmentDate: '2026-12-25', collaboratorId: 2, plannedCheckIn: '11:30', plannedCheckOut: null };
+  for (const clientHourBillingMode of ['rounded', 'minute']) {
+    const event = { date, endDate: second.assignmentDate, isContinuous: true, status: 'drafting',
+      startTime: '18:30', endTime: '00:30', clientHourBillingMode,
+      requiredRoles: [date, second.assignmentDate].map(day => ({ day, role: 'Emp.Mesa', qty: 1, agreedRate: 12 })) };
+    const totals = calculateEventTotals(event, [first, second]);
+    assert.equal(totals.billableHours, 6);
+    assert.equal(totals.totalRevenue, 72);
+    assert.equal(totals.totalCost, 48);
+    const recorded = calculateEventTotals(event, [first, { ...second, checkIn: '11:30', checkOut: '17:00',
+      clientCheckIn: '11:30', clientCheckOut: '17:00', validationStatus: 'validated' }]);
+    assert.equal(recorded.billableHours, 11.5);
+    assert.equal(recorded.totalCost, 92);
+  }
+});
