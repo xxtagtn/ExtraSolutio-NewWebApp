@@ -2,13 +2,15 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdir } from 'node:fs/promises';
+import { createServer } from 'vite';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:5175';
+const server = process.env.TEST_BASE_URL ? null : await createServer({ server: { host: '127.0.0.1', port: 5175, strictPort: true } });
 const output = 'node_modules/.cache/time-validation-mobile';
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let browser;
 const errors = [];
 
 function fixtures() {
@@ -93,7 +95,7 @@ async function inspect(page, mobile) {
   }));
   for (const row of result) {
     if (mobile) assert.deepEqual(row.clipped, []);
-    assert.equal(row.sameLine, mobile);
+    assert.equal(row.sameLine, true);
     assert.equal(row.mobileLabel === 'none', !mobile);
     if (mobile) {
       assert.ok(row.inputWidth > row.cardWidth * 0.3, JSON.stringify(row));
@@ -105,6 +107,8 @@ async function inspect(page, mobile) {
 }
 
 try {
+  await server?.listen();
+  browser = await chromium.launch({ channel: 'chrome', headless: true });
   for (const width of [320, 360, 390, 430, 760, 1024, 1440]) {
     const f = await setup(width);
     const { page } = f;
@@ -146,7 +150,7 @@ try {
     await rows.first().screenshot({ path: `${output}/client-card-${width}.png` });
     if (width === 390 || width === 1440) {
       const client = rows.first();
-      await client.getByRole('button', { name: 'Staff', exact: true }).click();
+      await client.getByRole('button', { name: 'Copiar horário Staff para Cliente', exact: true }).click();
       assert.equal(await client.getByRole('textbox', { name: 'Entrada Cliente', exact: true }).inputValue(), '15:00');
       assert.equal(await client.getByRole('textbox', { name: 'Saída Cliente', exact: true }).inputValue(), '22:00');
       const before = f.writes.length;
@@ -165,7 +169,7 @@ try {
         await rows.first().getByRole('button', { name: 'Aceitar', exact: true }).click();
         await refreshed; await page.waitForTimeout(100);
         assert.deepEqual(errors, [], 'Accepting the last Staff row must not crash the temporarily empty panel');
-        await page.getByRole('heading', { name: 'Conferência Operacional', exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'Validação de Horas', exact: true }).waitFor();
         assert.equal(f.writes.at(-1).payload.validationStatus, 'staff_accepted');
         assert.equal(f.writes.at(-1).payload.staffPayableHours, 5);
         assert.equal(f.writes.at(-1).payload.totalPay, 42.5);
@@ -173,13 +177,13 @@ try {
         await page.getByRole('tab', { name: /Aguardar Cliente/ }).click();
         await page.locator('.validation-filters select').nth(1).selectOption(String(id));
         const last = rows.first();
-        await last.getByRole('button', { name: 'Staff', exact: true }).click();
+        await last.getByRole('button', { name: 'Copiar horário Staff para Cliente', exact: true }).click();
         assert.match(await last.locator('.validation-client-cell').innerText(), mode === 'minute' ? /4h46/ : /5:00h/);
         refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/services');
         await last.getByRole('button', { name: 'Aceitar', exact: true }).click();
         await refreshed; await page.waitForTimeout(100);
         assert.deepEqual(errors, [], 'A refresh moving the validated event to history must not crash the panel');
-        await page.getByRole('heading', { name: 'Conferência Operacional', exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'Validação de Horas', exact: true }).waitFor();
         assert.equal(f.writes.at(-1).payload.validationStatus, 'validated');
         assert.equal(f.writes.at(-1).payload.validatedCheckIn, '17:10');
         assert.equal(f.writes.at(-1).payload.validatedCheckOut, '21:56');
@@ -198,10 +202,11 @@ try {
       assert.deepEqual(errors, [], 'Collaborator view has no selected event but must render duration summaries safely');
     }
     await f.context.close();
-    console.log(`Validation cards, labels, overflow and ${width <= 760 ? 'mobile time pairs' : 'unchanged desktop stacks'} passed at ${width}px`);
+    console.log(`Validation labels, overflow and time pairs passed at ${width}px`);
   }
   assert.deepEqual(errors, []);
   console.log('Copy, note editing, save, staff acceptance and client validation passed with mocked writes only.');
 } finally {
-  await browser.close();
+  await browser?.close();
+  await server?.close();
 }

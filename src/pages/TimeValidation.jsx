@@ -1,10 +1,14 @@
 import StaffTravelSummary from '../components/StaffTravelSummary.jsx';
 import CollaboratorConsultation from '../components/TimeValidation/CollaboratorConsultation.jsx';
+import ValidationEventOverview from '../components/TimeValidation/ValidationEventOverview.jsx';
+import '../components/TimeValidation/compactDailyNavigation.css';
 import { ALL_CONSULTATION_STATES, consultationRowsForStage } from '../utils/timeValidationConsultation.js';
 import {
   AlertTriangle,
-  ArrowDown,
+  ArrowLeft,
   ArrowRight,
+  CalendarDays,
+  CalendarRange,
   CheckCircle2,
   Copy,
   FileDown,
@@ -16,6 +20,7 @@ import {
   Save,
   Siren,
   Upload,
+  Users,
 } from 'lucide-react';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -110,6 +115,19 @@ const IMPORT_MAPPING_LABELS = {
 
 const IMPORT_MANUAL_MAPPING_FIELDS = new Set(['session', 'category', 'department', 'collaborator']);
 
+function firstValidationDay(rows, eventId, stage) {
+  return rows.reduce((first, row) => (
+    String(row.event.id) === String(eventId) && rowMatchesValidationStage(row.workflowStage, stage)
+      && row.workDateKey && (!first || row.workDateKey < first) ? row.workDateKey : first
+  ), '') || 'all';
+}
+
+function collaboratorInitials(name) {
+  if (!name) return '-';
+  const parts = name.trim().split(/\s+/);
+  return (parts[0]?.[0] || '') + (parts.length > 1 ? parts.at(-1)[0] : '');
+}
+
 function num(value) {
   return Number(value || 0);
 }
@@ -142,11 +160,11 @@ function periodLabel(start, end) {
   return 'Todos os dias';
 }
 
-function weekdayLabel(value) {
+function weekdayLabel(value, style = 'long') {
   if (!value) return '';
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return '';
-  const label = new Intl.DateTimeFormat('pt-PT', { weekday: 'long' }).format(parsed);
+  const label = new Intl.DateTimeFormat('pt-PT', { weekday: style }).format(parsed);
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
@@ -528,9 +546,13 @@ export default function TimeValidation() {
   const [importError, setImportError] = useState('');
   const [importDragActive, setImportDragActive] = useState(false);
   const [expandedFinalizedEventId, setExpandedFinalizedEventId] = useState(null);
+  const [pendingPage, setPendingPage] = useState(1);
+  const [pendingPageSize, setPendingPageSize] = useState(10);
   const [finalizedPage, setFinalizedPage] = useState(1);
   const [finalizedPageSize, setFinalizedPageSize] = useState(10);
-  const validationTableRef = useRef(null);
+  const validationListRef = useRef(null);
+  const validationDetailHeadingRef = useRef(null);
+  const pendingReturnRef = useRef(null);
 
   useEffect(() => {
     if (stage === TIME_VALIDATION_STAGE.ready) {
@@ -663,7 +685,7 @@ export default function TimeValidation() {
     setSelectedClientId('all');
     setSelectedCollaboratorId('all');
     setSelectedEventId(String(idParam));
-    setSelectedWorkDateKey('all');
+    setSelectedWorkDateKey(firstValidationDay(targetRows, idParam, nextStage));
     setStage(nextStage);
     setPeriodStart(dateKey(target.date));
     setPeriodEnd(dateKey(target.isContinuous && target.endDate ? target.endDate : target.date));
@@ -869,6 +891,10 @@ export default function TimeValidation() {
     setFinalizedPage(1);
   }, [stage, periodStart, periodEnd, selectedClientId, selectedEventId, selectedCollaboratorId]);
 
+  useEffect(() => {
+    setPendingPage(1);
+  }, [stage, periodStart, periodEnd, selectedClientId]);
+
   const finalizedRowsByEvent = useMemo(() => {
     const map = new Map();
     for (const row of collaboratorFilteredRows) {
@@ -936,6 +962,7 @@ export default function TimeValidation() {
     () => pendingEvents.filter((item) => visibleEventIds.has(String(item.event.id))),
     [pendingEvents, visibleEventIds],
   );
+  const pendingPagination = paginateItems(visiblePendingEvents, pendingPage, pendingPageSize);
   const eventDayProgress = useMemo(() => {
     const map = new Map();
     for (const row of eventCardRows) {
@@ -987,30 +1014,29 @@ export default function TimeValidation() {
     },
     [eventDayProgress, selectedEventId, selectedWorkDateKey],
   );
-  const selectedPanelRows = useMemo(() => {
-    if (viewMode === 'collaborator') return rows;
-    if (selectedDaySummary) return selectedDaySummary.rows;
-    if (selectedEventSummary) return selectedEventSummary.rows;
-    return rows;
-  }, [rows, selectedDaySummary, selectedEventSummary, viewMode]);
+  const selectedEventDays = eventDayProgress.filter((item) => String(item.event.id) === selectedEventId);
   const selectedPanelSummary = selectedDaySummary || selectedEventSummary;
-  const selectedPanelStaffHours = rowsDuration(selectedPanelRows, (row) => staffColumnHours(row.assignment));
-  const selectedPanelClientHours = rowsDuration(selectedPanelRows, (row) => clientColumnHours(row.assignment, row.event));
-  const selectedPanelPlannedHours = rowsDuration(selectedPanelRows, (row) => staffHoursFor({
+  const selectedEventReady = useMemo(() => {
+    if (!selectedEventSummary) return false;
+    const eventRows = allRows.filter((row) => String(row.event.id) === selectedEventId
+      && !isEventDayCancelled(row.event, row.workDateKey));
+    return validationEventWorkflowSummary(eventRows).ready;
+  }, [allRows, selectedEventId, selectedEventSummary]);
+  const selectedPanelStaffHours = rowsDuration(rows, (row) => staffColumnHours(row.assignment));
+  const selectedPanelClientHours = rowsDuration(rows, (row) => clientColumnHours(row.assignment, row.event));
+  const selectedPanelPlannedHours = rowsDuration(rows, (row) => staffHoursFor({
     ...row.assignment,
     checkIn: row.plannedCheckIn,
     checkOut: row.plannedCheckOut,
   }, row.event));
-  const shouldShowValidationTable = viewMode === 'collaborator' || selectedEventId !== 'all';
-
   useEffect(() => {
-    if (selectedEventId === 'all' || selectedWorkDateKey === 'all') return;
+    if (stage === TIME_VALIDATION_STAGE.finalized || selectedEventId === 'all' || selectedWorkDateKey === 'all') return;
     const exists = eventDayProgress.some((item) => (
       String(item.event.id) === String(selectedEventId)
       && item.workDateKey === selectedWorkDateKey
     ));
-    if (!exists) setSelectedWorkDateKey('all');
-  }, [eventDayProgress, selectedEventId, selectedWorkDateKey]);
+    if (!exists) setSelectedWorkDateKey(firstValidationDay(eventCardRows, selectedEventId, stage));
+  }, [eventCardRows, eventDayProgress, selectedEventId, selectedWorkDateKey, stage]);
 
   const importUnresolvedEntries = useMemo(() => {
     const unresolved = importPreview?.unresolvedMappings || {};
@@ -1247,18 +1273,37 @@ export default function TimeValidation() {
     }
   }
 
-  function showEventRows(eventId, workDateKey = 'all') {
+  function showEventRows(eventId, targetStage = stage) {
     setViewMode('event');
     setSelectedCollaboratorId('all');
-    if (String(selectedEventId) === String(eventId) && selectedWorkDateKey === workDateKey) {
-      setSelectedEventId('all');
-      setSelectedWorkDateKey('all');
-      return;
-    }
     setSelectedEventId(String(eventId));
-    setSelectedWorkDateKey(workDateKey || 'all');
+    setSelectedWorkDateKey(firstValidationDay(clientRows, eventId, targetStage));
     window.requestAnimationFrame(() => {
-      validationTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      validationDetailHeadingRef.current?.focus();
+    });
+  }
+
+  function openPendingEvent(eventId) {
+    const button = validationListRef.current?.querySelector(`[data-validation-open-event="${eventId}"]`);
+    const top = button?.getBoundingClientRect().top;
+    pendingReturnRef.current = { eventId, top };
+    showEventRows(eventId);
+  }
+
+  function returnToPendingEvents() {
+    const previous = pendingReturnRef.current;
+    pendingReturnRef.current = null;
+    setSelectedEventId('all');
+    setSelectedWorkDateKey('all');
+    window.requestAnimationFrame(() => {
+      const list = validationListRef.current;
+      const button = previous && list?.querySelector(`[data-validation-open-event="${previous.eventId}"]`);
+      if (button && previous.top !== undefined) {
+        window.scrollBy(0, button.getBoundingClientRect().top - previous.top);
+        button.focus({ preventScroll: true });
+      } else {
+        list?.scrollIntoView({ block: 'nearest' });
+      }
     });
   }
 
@@ -1268,7 +1313,7 @@ export default function TimeValidation() {
     const nextStage = eventIsMarkedValidated(event) ? TIME_VALIDATION_STAGE.finalized
       : counts[TIME_VALIDATION_STAGE.staffPending] > 0 ? TIME_VALIDATION_STAGE.staffPending : TIME_VALIDATION_STAGE.clientPending;
     setStage(nextStage);
-    showEventRows(event.id);
+    showEventRows(event.id, nextStage);
     if (nextStage === TIME_VALIDATION_STAGE.finalized) setExpandedFinalizedEventId(String(event.id));
   }
 
@@ -1528,7 +1573,7 @@ export default function TimeValidation() {
   }
 
   async function markEventValidated(item) {
-    if (!item?.event?.id || item.markedValidated || !item.ready) return;
+    if (!item?.event?.id || item.markedValidated || !selectedEventReady) return;
     setValidatingEventId(item.event.id);
     try {
       const currentNotes = String(item.event.notes || '').trim();
@@ -1540,6 +1585,8 @@ export default function TimeValidation() {
         body: JSON.stringify({ notes: nextNotes }),
       });
       reload();
+    } catch (error) {
+      if (!isSessionExpiredError(error)) window.alert(error?.message || 'Não foi possível marcar o evento como validado.');
     } finally {
       setValidatingEventId(null);
     }
@@ -1573,6 +1620,7 @@ export default function TimeValidation() {
       setExpandedFinalizedEventId(null);
       setViewMode('event');
       setSelectedEventId(eventId);
+      setSelectedWorkDateKey('all');
       setStage(targetStage);
       await reload();
     } catch (error) {
@@ -1589,24 +1637,20 @@ export default function TimeValidation() {
     : selectedEventSummary?.dateLabel || periodLabel(periodStart, periodEnd);
   const selectedPanelTone = validationSummaryTone(selectedPanelSummary || {});
   const selectedPanelStatus = validationSummaryLabel(selectedPanelSummary || {});
-  const showPlannedColumn = true;
   const showClientColumn = stage !== TIME_VALIDATION_STAGE.staffPending;
   const showDifferenceColumn = stage === TIME_VALIDATION_STAGE.clientPending;
-  const tableColumnCount = 5
-    + Number(showPlannedColumn)
-    + Number(showClientColumn)
-    + Number(showDifferenceColumn);
+  const tableColumnCount = 5 + Number(showDifferenceColumn);
 
   return (
     <div className="page validation-page">
       <div className="page-title-row">
         <div>
-          <h1>Conferência Operacional</h1>
-          <p>Conferência entre horários Staff e Cliente antes da faturação e pagamento.</p>
+          <h1>Validação de Horas</h1>
+          <p>Conferência Operacional</p>
         </div>
       </div>
 
-      <section className="validation-shell">
+      <section className="validation-shell validation-compact">
         <div className="validation-stage-toolbar">
         <div className="validation-stage-tabs" role="tablist" aria-label="Estado da validação">
           {VALIDATION_STAGE_TABS.map((item) => {
@@ -1643,33 +1687,37 @@ export default function TimeValidation() {
             </select>
           </label>
         ) : null}
-        </div>
-
-        <div className="service-tabs budget-tabs">
+        <div className="service-tabs budget-tabs validation-view-tabs">
           <button
             type="button"
             className={`service-tab ${viewMode === 'event' ? 'service-tab--active' : ''}`}
+            aria-pressed={viewMode === 'event'}
             onClick={() => {
               setViewMode('event');
               setSelectedCollaboratorId('all');
             }}
           >
+            <CalendarRange size={15} aria-hidden="true" />
             Evento/Serviço
           </button>
           <button
             type="button"
             className={`service-tab ${viewMode === 'collaborator' ? 'service-tab--active' : ''}`}
+            aria-pressed={viewMode === 'collaborator'}
             onClick={() => {
               setViewMode('collaborator');
               setSelectedEventId('all');
               setSelectedWorkDateKey('all');
             }}
           >
+            <Users size={15} aria-hidden="true" />
             Colaboradores
           </button>
         </div>
+        </div>
 
         <div className="validation-filters">
+          <label className="validation-filter-field">Cliente
           <select
             className="form-control"
             aria-label="Cliente"
@@ -1686,13 +1734,18 @@ export default function TimeValidation() {
             {selectedClientId !== 'all' && !clientOptions.some((item) => item.id === selectedClientId)
               ? <option value={selectedClientId}>Cliente selecionado (sem registos)</option> : null}
           </select>
+          </label>
+          <label className="validation-filter-field">{viewMode === 'event' ? 'Evento/Serviço' : 'Colaborador'}
           {viewMode === 'event' ? (
             <select
               className="form-control"
+              aria-label="Evento/Serviço"
               value={selectedEventId}
               onChange={(event) => {
-                setSelectedEventId(event.target.value);
-                setSelectedWorkDateKey('all');
+                const id = event.target.value;
+                pendingReturnRef.current = null;
+                setSelectedEventId(id);
+                setSelectedWorkDateKey(firstValidationDay(clientRows, id, stage));
               }}
             >
               <option value="all">Todos os eventos/serviços</option>
@@ -1706,7 +1759,9 @@ export default function TimeValidation() {
                 ? <option value={selectedCollaboratorId}>{allRows.find((row) => row.collaboratorFilterKey === selectedCollaboratorId)?.collaboratorName || 'Colaborador selecionado'} (sem registos)</option> : null}
             </select>
           )}
+          </label>
           <div className="validation-period-control" aria-label="Período">
+            <label className="validation-filter-field">Data inicial
             <input
               className="form-control"
               type="date"
@@ -1714,7 +1769,8 @@ export default function TimeValidation() {
               onChange={(event) => setPeriodStart(event.target.value)}
               aria-label="Data inicial"
             />
-            <span>até</span>
+            </label>
+            <label className="validation-filter-field">Data final
             <input
               className="form-control"
               type="date"
@@ -1722,6 +1778,7 @@ export default function TimeValidation() {
               onChange={(event) => setPeriodEnd(event.target.value)}
               aria-label="Data final"
             />
+            </label>
           </div>
           <div className="validation-period-presets" aria-label="Atalhos de período">
             <button type="button" onClick={resetPeriodToToday}>Hoje</button>
@@ -1745,120 +1802,50 @@ export default function TimeValidation() {
           filterKey={`${selectedClientId}|${selectedCollaboratorId}|${periodStart}|${periodEnd}|${consultationStage}`}
           onOpenEvent={openConsultationEvent} /> : null}
 
-        {viewMode === 'event' && !isFinalizedStage ? (
-          <div className="validation-workspace">
-            <aside className="validation-event-sidebar">
+        {viewMode === 'event' && !isFinalizedStage && !selectedPanelEvent ? (
+          <ValidationEventOverview events={visiblePendingEvents} pagination={pendingPagination} pageSize={pendingPageSize}
+            stage={stage} loading={loading} onPageChange={setPendingPage} listRef={validationListRef}
+            onPageSizeChange={(size) => { setPendingPageSize(size); setPendingPage(1); }} onOpen={openPendingEvent} />
+        ) : null}
+
+        {viewMode === 'event' && !isFinalizedStage && selectedPanelEvent ? (
+          <div className="validation-workspace validation-daily-workspace">
+            <aside className="validation-event-sidebar validation-day-rail" aria-label="Dias do serviço">
               <div className="validation-sidebar-head">
-                <div>
-                  <strong>Eventos ({eventDayProgress.length})</strong>
-                  <span>Agrupados por dia</span>
-                </div>
+                <strong>Dias do serviço</strong>
+                <span className="validation-count-badge">{selectedEventDays.length}</span>
               </div>
               <div className="validation-sidebar-list">
-              {eventDayProgress.map((item, index) => {
-                const isOpen = String(item.event.id) === selectedEventId && item.workDateKey === selectedWorkDateKey;
-                const showDateHeader = item.workDateKey !== eventDayProgress[index - 1]?.workDateKey;
-                return (
-                <Fragment key={item.key}>
-                  {showDateHeader ? (
-                    <div className="validation-sidebar-date-heading">
-                      <span>{item.workDateLabel}</span>
-                      <small>{weekdayLabel(item.workDateKey)}</small>
-                    </div>
-                  ) : null}
-                <article
-                  className={`validation-event-item ${isOpen ? 'validation-event-item--selected' : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => showEventRows(item.event.id, item.workDateKey || 'all')}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      showEventRows(item.event.id, item.workDateKey || 'all');
-                    }
-                  }}
-                >
-                  <div className="validation-event-main">
-                    <div>
-                    <strong>{item.event.name || '-'}</strong>
-                    <small>{item.event.client?.name || item.event.clientName || '-'} · {item.workDateLabel}</small>
-                  </div>
-                    <Badge tone={item.ready ? 'success' : 'warning'}>{item.ready ? 'Pronto para fechar' : 'Em validação'}</Badge>
-                  </div>
-                  <div className="validation-event-metrics">
-                    <div className="validation-event-primary-stats">
-                      <div>
-                        <span>Staff</span>
-                        <strong>{item.staffComplete}/{item.total}</strong>
-                      </div>
-                      <div>
-                        <span>Cliente</span>
-                        <strong>{item.clientComplete}/{item.total}</strong>
-                      </div>
-                    </div>
-                    <div className="validation-event-workflow" aria-label="Resumo por estado">
-                      <span>Staff em falta: <strong>{item.stageCounts[TIME_VALIDATION_STAGE.staffPending] || 0}</strong></span>
-                      <span>Aguardar cliente: <strong>{item.stageCounts[TIME_VALIDATION_STAGE.clientPending] || 0}</strong></span>
-                      <span>Divergências: <strong>{item.differences || 0}</strong></span>
-                      <span>Aceites: <strong>{item.stageCounts[TIME_VALIDATION_STAGE.ready] || 0}</strong></span>
-                    </div>
-                  </div>
-                  <div className="validation-event-actions">
-                    <button
-                      className="secondary-button"
-                      type="button"
-                      onClick={() => showEventRows(item.event.id, item.workDateKey || 'all')}
-                    >
-                      {isOpen ? 'Esconder linhas' : 'Ver linhas'}
+                {selectedEventDays.map((item) => {
+                  const active = item.workDateKey === selectedWorkDateKey;
+                  return (
+                    <button className="validation-day-button" type="button" key={item.key}
+                      aria-pressed={active} onClick={() => setSelectedWorkDateKey(item.workDateKey || 'all')}>
+                      <span>
+                        <strong>{item.workDateLabel === '-' ? 'Sem data' : item.workDateLabel.slice(0, 5)}</strong>
+                        <small>{weekdayLabel(item.workDateKey, 'short')}</small>
+                      </span>
+                      <span>
+                        <strong>{item.event.name || '-'}</strong>
+                        <small>Staff {item.staffComplete}/{item.total} · Cliente {item.clientComplete}/{item.total}</small>
+                      </span>
                     </button>
-                    {stage === TIME_VALIDATION_STAGE.clientPending ? (
-                      <button
-                        className="secondary-button"
-                        type="button"
-                        disabled={!clientRowsMissing(item) || copyingClientEventId === item.event.id || bulkValidatingEventId === item.event.id}
-                        onClick={() => copyStaffToClientForEvent(item)}
-                      >
-                        {copyingClientEventId === item.event.id ? 'A copiar...' : 'Copiar Staff para Cliente'}
-                      </button>
-                    ) : null}
-                    {stage === TIME_VALIDATION_STAGE.clientPending && canBulkAcceptEvent(item) ? (
-                      <button
-                        className="secondary-button"
-                        type="button"
-                        disabled={bulkValidatingEventId === item.event.id}
-                        onClick={() => validateAllRowsForEvent(item)}
-                      >
-                        {bulkValidatingEventId === item.event.id ? 'A validar...' : 'Validar Dia'}
-                      </button>
-                    ) : null}
-                    {stage === TIME_VALIDATION_STAGE.clientPending && item.ready ? (
-                      <button className="secondary-button" type="button" disabled={!item.ready || validatingEventId === item.event.id || bulkValidatingEventId === item.event.id} onClick={() => markEventValidated(item)}>
-                        {validatingEventId === item.event.id ? 'A validar...' : 'Marcar evento validado'}
-                      </button>
-                    ) : null}
-                  </div>
-                </article>
-                </Fragment>
-                );
-              })}
-              {!loading && !eventDayProgress.length ? (
-                <EmptyState
-                  compact
-                  icon={Hourglass}
-                  title="Sem eventos nesta fase"
-                  description="Ajusta o período, cliente ou estado para procurar outros registos."
-                />
-              ) : null}
-            </div>
+                  );
+                })}
+                {selectedEventDays.length > 1 ? (
+                  <button className="validation-all-days secondary-button" type="button"
+                    aria-pressed={selectedWorkDateKey === 'all'} onClick={() => setSelectedWorkDateKey('all')}>
+                    <CalendarDays size={14} aria-hidden="true" /> Todos os dias
+                  </button>
+                ) : null}
+              </div>
             </aside>
 
-            <section className="validation-main-panel" ref={validationTableRef}>
-              {selectedPanelSummary && selectedPanelEvent ? (
-                <>
+            <section className="validation-main-panel" aria-labelledby="validation-detail-title">
                   <header className="validation-main-header">
                     <div>
                       <div className="validation-main-title-line">
-                        <h2>{selectedPanelEvent.name || '-'}</h2>
+                        <h2 id="validation-detail-title" tabIndex={-1} ref={validationDetailHeadingRef}>{selectedPanelEvent.name || '-'}</h2>
                         <Badge tone={selectedPanelTone}>{selectedPanelStatus}</Badge>
                       </div>
                       <p>{selectedPanelEvent.client?.name || selectedPanelEvent.clientName || '-'} · {selectedPanelDateLabel}</p>
@@ -1866,11 +1853,9 @@ export default function TimeValidation() {
                     <button
                       className="secondary-button"
                       type="button"
-                      onClick={() => {
-                        setSelectedEventId('all');
-                        setSelectedWorkDateKey('all');
-                      }}
+                      onClick={returnToPendingEvents}
                     >
+                      <ArrowLeft size={15} aria-hidden="true" />
                       Voltar à lista
                     </button>
                   </header>
@@ -1882,7 +1867,7 @@ export default function TimeValidation() {
                       <small>horas preenchidas</small>
                     </div>
                     <div className="validation-kpi validation-kpi--warning">
-                      <span>Cliente por preencher</span>
+                      <span>Cliente preenchido</span>
                       <strong>{selectedPanelSummary.clientComplete}/{selectedPanelSummary.total}</strong>
                       <small>{Math.max(0, selectedPanelSummary.total - selectedPanelSummary.clientComplete)} registo(s) pendente(s)</small>
                     </div>
@@ -1892,7 +1877,7 @@ export default function TimeValidation() {
                       <small>linhas a rever</small>
                     </div>
                     <div className="validation-kpi validation-kpi--info">
-                      <span>Total horas previsto</span>
+                      <span>Total previsto</span>
                       <strong>{durationHours(selectedPanelPlannedHours)}</strong>
                       <small>{durationHours(selectedPanelStaffHours)} Staff · {clientBillingDuration(selectedPanelClientHours, selectedPanelEvent)} Cliente</small>
                     </div>
@@ -1929,31 +1914,18 @@ export default function TimeValidation() {
                         {bulkValidatingEventId === selectedPanelEvent.id ? 'A validar...' : 'Validar Dia'}
                       </button>
                     ) : null}
-                    {stage === TIME_VALIDATION_STAGE.clientPending && selectedPanelSummary.ready ? (
+                    {stage === TIME_VALIDATION_STAGE.clientPending && selectedEventReady ? (
                       <button
                         className="command-button"
                         type="button"
-                        disabled={!selectedPanelSummary.ready || validatingEventId === selectedPanelEvent.id || bulkValidatingEventId === selectedPanelEvent.id}
-                        onClick={() => markEventValidated(selectedPanelSummary)}
+                        disabled={validatingEventId === selectedPanelEvent.id || bulkValidatingEventId === selectedPanelEvent.id}
+                        onClick={() => markEventValidated(selectedEventSummary)}
                       >
                         <CheckCircle2 size={16} />
                         {validatingEventId === selectedPanelEvent.id ? 'A validar...' : 'Marcar evento validado'}
                       </button>
                     ) : null}
                   </div>
-                </>
-              ) : (
-                <div className="validation-detail-empty">
-                  <EmptyState
-                    icon={CheckCircle2}
-                    title="Seleciona um evento para ver as linhas"
-                    description="A lista lateral mostra os eventos agrupados por dia dentro do período selecionado."
-                  />
-                </div>
-              )}
-
-              {shouldShowValidationTable ? (
-                <>
                   {!loading && !rows.length ? (
                     <EmptyState
                       compact
@@ -1963,29 +1935,36 @@ export default function TimeValidation() {
                     />
                   ) : null}
 
-            <div className="table-wrap" ref={validationTableRef}>
+            <section className="validation-records" aria-label="Horários a validar">
+              {selectedDaySummary ? (
+                <header className="validation-records-head">
+                  <CalendarDays size={15} aria-hidden="true" />
+                  <strong>{selectedDaySummary.workDateLabel}</strong>
+                  <span className="validation-count-badge">{rows.length}</span>
+                  <small>Staff {selectedDaySummary.staffComplete}/{selectedDaySummary.total} · Cliente {selectedDaySummary.clientComplete}/{selectedDaySummary.total}</small>
+                </header>
+              ) : null}
+            <div className="table-wrap">
               <table className="validation-table">
                 <thead>
                   <tr>
                     <th className="validation-collaborator-cell">Colaborador</th>
-                    <th className="validation-event-cell">Evento</th>
-                    {showPlannedColumn ? <th className="validation-planned-cell">Previsto</th> : null}
-                    <th className="validation-staff-cell">Staff</th>
-                    {showClientColumn ? <th className="validation-client-cell">Cliente</th> : null}
+                    <th className="validation-planned-cell">Previsto</th>
+                    <th className="validation-clocks-cell">{showClientColumn ? 'Staff / Cliente' : 'Staff'}</th>
                     {showDifferenceColumn ? <th className="validation-difference-cell">Diferença</th> : null}
-                    <th>Notas</th>
-                    <th />
+                    <th className="validation-notes-cell">Notas</th>
+                    <th>Ações</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rowGroups.map((group) => (
                     <Fragment key={group.key}>
-                      <tr className="validation-date-group">
+                      {!selectedDaySummary ? <tr className="validation-date-group">
                         <th colSpan={tableColumnCount}>
                           <span>{group.label}</span>
                           <small>{group.rows.length} registo(s)</small>
                         </th>
-                      </tr>
+                      </tr> : null}
                       {group.rows.map((row) => {
                         const completeForAcceptance = row.workflowStage === TIME_VALIDATION_STAGE.staffPending
                           ? Boolean(row.assignment.checkIn && row.assignment.checkOut)
@@ -1998,18 +1977,18 @@ export default function TimeValidation() {
                         return (
                           <tr key={row.id} className={`validation-row validation-row--${row.validationState.isValidated ? 'success' : row.tone}`}>
                             <td className="validation-collaborator-cell">
-                              <div className="validation-collaborator-heading">
-                                <strong>{row.collaboratorName || '-'}</strong>
-                                <Badge tone={row.validationState.tone}>
-                                  {row.validationState.isValidated ? <CheckCircle2 size={13} /> : <Hourglass size={13} />}
-                                  <span>{row.validationState.label}</span>
-                                </Badge>
+                              <div className="validation-person">
+                                <span className="validation-person-initials" aria-hidden="true">{collaboratorInitials(row.collaboratorName)}</span>
+                                <div>
+                                  <strong>{row.collaboratorName || '-'}</strong>
+                                  <small>{row.assignment.role || '-'}</small>
+                                  {row.validationState.isValidated ? (
+                                    <small className="validation-count-complete">
+                                      <CheckCircle2 size={12} aria-hidden="true" /> {row.validationState.label}
+                                    </small>
+                                  ) : null}
+                                </div>
                               </div>
-                              <small>{row.assignment.role || '-'}</small>
-                            </td>
-                            <td className="validation-event-cell">
-                              <strong>{row.event.name}</strong>
-                              <small>{row.event.client?.name || row.event.clientName || '-'} · {row.workDateLabel}</small>
                               {row.workLocationLabel ? (
                                 <small className="validation-work-location">
                                   <MapPin size={12} aria-hidden="true" />
@@ -2017,24 +1996,17 @@ export default function TimeValidation() {
                                 </small>
                               ) : null}
                             </td>
-                            {showPlannedColumn ? (
                               <td className="validation-planned-cell">
                                 <span className="validation-mobile-label">Previsto</span>
                                 <div className="validation-time-stack">
-                                  <div className="validation-time-plain-field">
-                                    <em>{row.plannedCheckIn || '--:--'}</em>
-                                    <ArrowRight size={14} aria-hidden="true" />
-                                  </div>
-                                  <span className="validation-time-spacer" aria-hidden="true" />
-                                  <div className="validation-time-plain-field">
-                                    <em>{row.plannedCheckOut || '--:--'}</em>
-                                    <ArrowRight size={14} aria-hidden="true" />
-                                  </div>
+                                  <span className="validation-time-plain-field">{row.plannedCheckIn || '--:--'}</span>
+                                  <ArrowRight size={12} aria-hidden="true" />
+                                  <span className="validation-time-plain-field">{row.plannedCheckOut || '--:--'}</span>
                                 </div>
                               </td>
-                            ) : null}
-                            <td className="validation-staff-cell">
-                              <span className="validation-mobile-label">Picagens Staff</span>
+                            <td className="validation-clocks-cell">
+                            <div className="validation-staff-cell">
+                              <span className="validation-clock-label">Staff</span>
                               <div className="validation-time-stack">
                                 <label className="validation-time-field">
                                   <span className="validation-mobile-label">Entrada</span>
@@ -2046,7 +2018,7 @@ export default function TimeValidation() {
                                     onChange={(value) => updateDraft(row, { checkIn: value })}
                                   />
                                 </label>
-                                <ArrowDown size={14} className="validation-time-arrow" aria-hidden="true" />
+                                <ArrowRight size={12} className="validation-clock-arrow" aria-hidden="true" />
                                 <label className="validation-time-field">
                                   <span className="validation-mobile-label">Saída</span>
                                   <TimeInput
@@ -2057,8 +2029,7 @@ export default function TimeValidation() {
                                     onChange={(value) => updateDraft(row, { checkOut: value })}
                                   />
                                 </label>
-                                <small className="validation-time-total">Total: {durationHours(staffColumnHours(row.assignment))}</small>
-                                <StaffTravelSummary assignment={row.assignment} event={row.event} compact="inline" />
+                                <small className="validation-time-total">{durationHours(staffColumnHours(row.assignment))}</small>
                                 {stage === TIME_VALIDATION_STAGE.staffPending ? (
                                   <button className="validation-copy-button" type="button" onClick={() => copyPlannedToStaff(row)}>
                                     <Copy size={12} />
@@ -2066,10 +2037,11 @@ export default function TimeValidation() {
                                   </button>
                                 ) : null}
                               </div>
-                            </td>
+                              <StaffTravelSummary assignment={row.assignment} event={row.event} compact="inline" />
+                            </div>
                             {showClientColumn ? (
-                              <td className="validation-client-cell">
-                                <span className="validation-mobile-label">Horário Cliente</span>
+                              <div className="validation-client-cell">
+                                <span className="validation-clock-label">Cliente</span>
                                 <div className="validation-time-stack">
                                   <label className="validation-time-field">
                                     <span className="validation-mobile-label">Entrada</span>
@@ -2088,7 +2060,7 @@ export default function TimeValidation() {
                                       onChange={(value) => updateDraft(row, { clientCheckIn: value })}
                                     />
                                   </label>
-                                  <ArrowDown size={14} className="validation-time-arrow" aria-hidden="true" />
+                                  <ArrowRight size={12} className="validation-clock-arrow" aria-hidden="true" />
                                   <label className="validation-time-field">
                                     <span className="validation-mobile-label">Saída</span>
                                     <TimeInput
@@ -2106,14 +2078,16 @@ export default function TimeValidation() {
                                       onChange={(value) => updateDraft(row, { clientCheckOut: value })}
                                     />
                                   </label>
-                                <small className="validation-time-total">Total: {clientBillingDuration(clientColumnHours(row.assignment, row.event), row.event)}</small>
-                                  <button className="validation-copy-button" type="button" onClick={() => copyStaffToClient(row)}>
+                                  <small className="validation-time-total">{clientBillingDuration(clientColumnHours(row.assignment, row.event), row.event)}</small>
+                                  <button className="validation-copy-button validation-copy-staff" type="button"
+                                    aria-label="Copiar horário Staff para Cliente" title="Copiar horário Staff para Cliente" onClick={() => copyStaffToClient(row)}>
                                     <Copy size={12} />
-                                    Staff
+                                    <span>Staff</span>
                                   </button>
                                 </div>
-                              </td>
+                              </div>
                             ) : null}
+                            </td>
                             {showDifferenceColumn ? (
                               <td className="validation-difference-cell">
                                 <ValidationDifferenceBadge row={row} />
@@ -2124,6 +2098,7 @@ export default function TimeValidation() {
                               <input
                                 className="validation-note-input"
                                 aria-label="Notas de validação"
+                                placeholder="Adicionar nota"
                                 value={row.assignment.validationNotes || ''}
                                 onChange={(event) => updateDraft(row, { validationNotes: event.target.value })}
                               />
@@ -2159,8 +2134,7 @@ export default function TimeValidation() {
                     <span>Total Staff: <strong>{durationHours(selectedPanelStaffHours)}</strong></span>
                     <span>Total Cliente: <strong>{clientBillingDuration(selectedPanelClientHours, selectedPanelEvent)}</strong></span>
                   </div>
-              </>
-            ) : null}
+            </section>
             </section>
           </div>
         ) : null}
